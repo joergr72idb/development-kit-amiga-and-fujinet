@@ -38,6 +38,8 @@ make shot                   # no window: build/shot.png and build/shot.txt (the 
 make shot PROGRAM=/abs/path/to/program SHOT_MS=30000
 make run MODEL=A1200        # another Amiga model (FS-UAE's amiga_model)
 make run KICKSTART=/path/to/kick.rom    # your own Kickstart ROM (never put it in the kit)
+make run FULLSCREEN=1       # full screen (Alt+Enter switches to the window and back)
+make run WINDOW=1280x1024   # a bigger window
 make shot SHOT_MS=30000 KEYS='wait 20000ms; type echo hello\n'    # with a key script
 make mcp                    # FS-UAE for the MCP server (MCP_HIDDEN=1: no window)
 ```

@@ -20,6 +20,7 @@
 #                    KICKSTART=/path/to/kick.rom; its settings and logs in build/fs-uae/
 #
 # MODEL=A500 (default) or A1200 etc. (FS-UAE's amiga_model). ARGS: the program's arguments.
+# FULLSCREEN=1: run and mcp full screen (Alt+Enter switches); WINDOW=1280x1024: the window's size.
 # FONT: the text reader's font (default build/font-aros.txt, from make font). NOTEXT=1: picture only.
 set -e
 K="$(cd "$(dirname "$0")/.." && pwd)"
@@ -68,7 +69,15 @@ CFG="$B/fs-uae/kit.fs-uae"
     echo "hard_drive_0 = $B/dh0"
     echo "serial_port = $B/pty/amiga"
     echo "floppy_drive_volume = 0"
-    echo "fullscreen = 0"
+    if [ "$MODE" != shot ] && [ -n "${FULLSCREEN:-}" ]; then
+        echo "fullscreen = 1"
+        echo "fullscreen_mode = desktop"    # the desktop's resolution; Alt+Enter: window
+    else
+        echo "fullscreen = 0"
+    fi
+    case "${WINDOW:-}" in
+    *x*) echo "window_width = ${WINDOW%x*}"; echo "window_height = ${WINDOW#*x}" ;;
+    esac
     if [ "$MODE" = shot ] || [ -n "${MCP_HIDDEN:-}" ]; then echo "sound = 0"; fi
 } > "$CFG"
 
