@@ -58,6 +58,18 @@ Hello, Amiga - from FujiNet-PC
 `S/Startup-Sequence`. Its output stays in the boot shell window. AROS boots in about 10 s, so a shot
 needs about 20-30 s (`SHOT_MS`).
 
+### A floppy for a real Amiga
+
+`tools/mkadf.py` writes a bootable 880 KB floppy image (ADF, OFS) that starts the program at boot -
+for a Gotek or a real disk. `ADF=` boots the emulator from such an image instead of `DH0:`:
+
+```sh
+python3 tools/mkadf.py build/hello.adf build/hello --name Hello    # [--args "ARGS"] [more files]
+make shot PROGRAM=build/hello ADF=$PWD/build/hello.adf
+```
+
+The boot block is our own 26 bytes (find `dos.library`, hand over to it), as on any DOS disk.
+
 ## Your own programs
 
 Compile them with the kit's vbcc and link `lib/fujinet`:
@@ -149,6 +161,7 @@ byte away).
 | `tools/amitext.py`, `tools/fontdump.c` | the text reader, and the Amiga program that writes its font |
 | `lib/fujinet/` | FujiBus and fujinet-lib's network calls for the Amiga |
 | `patches/fs-uae-kit.patch` | FS-UAE: one frame to PNG (make shot), key scripts, the control socket |
+| `tools/mkadf.py` | bootable floppy images (ADF, OFS) for real Amigas |
 | `tools/amiga_mcp.py`, `.mcp.json`, `tools/m68kdis.py` | the MCP server, and its 68000 disassembler (from the QL kit) |
 | `tools/amikeys.py` | key scripts to FS-UAE steps |
 | `samples/hello.c`, `www/` | the sample and the test web page |

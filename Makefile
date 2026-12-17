@@ -13,6 +13,7 @@
 #   SHOT_MS=30000               when make shot takes its picture (AROS boots in about 10 s)
 #   MODEL=A500                  FS-UAE's amiga_model (A500, A500+, A600, A1200, ...)
 #   KICKSTART=/path/kick.rom    your own Kickstart ROM instead of AROS (it then has serial.device)
+#   ADF=/path/disk.adf          boot from this floppy image (tools/mkadf.py) instead of DH0:
 #   FULLSCREEN=1                run/mcp full screen (Alt+Enter switches back to the window)
 #   WINDOW=1280x1024            the window's size
 
@@ -35,8 +36,9 @@ MODEL   ?= A500
 KICKSTART ?=
 FONT    := $(K)/build/font-$(if $(KICKSTART),$(basename $(notdir $(KICKSTART))),aros).txt
 FULLSCREEN ?=
+ADF     ?=
 WINDOW  ?=
-export MODEL KICKSTART FONT FULLSCREEN WINDOW
+export MODEL KICKSTART FONT FULLSCREEN WINDOW ADF
 
 .PHONY: all run shot mcp font check clean
 all: build/hello

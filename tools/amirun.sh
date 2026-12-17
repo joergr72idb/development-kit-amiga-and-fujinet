@@ -19,6 +19,7 @@
 #   FS-UAE           the kit's build (opt/fs-uae) with AROS's free Kickstart replacement, or
 #                    KICKSTART=/path/to/kick.rom; its settings and logs in build/fs-uae/
 #
+# ADF=disk.adf: boot from this floppy image (tools/mkadf.py) instead of the DH0 folder.
 # MODEL=A500 (default) or A1200 etc. (FS-UAE's amiga_model). ARGS: the program's arguments.
 # FULLSCREEN=1: run and mcp full screen (Alt+Enter switches); WINDOW=1280x1024: the window's size.
 # FONT: the text reader's font (default build/font-aros.txt, from make font). NOTEXT=1: picture only.
@@ -66,7 +67,11 @@ CFG="$B/fs-uae/kit.fs-uae"
     echo "base_dir = $B/fs-uae/base"
     echo "amiga_model = $MODEL"
     if [ -n "${KICKSTART:-}" ]; then echo "kickstart_file = $KICKSTART"; fi
-    echo "hard_drive_0 = $B/dh0"
+    if [ -n "${ADF:-}" ]; then
+        echo "floppy_drive_0 = $ADF"        # boot from the floppy image instead of DH0
+    else
+        echo "hard_drive_0 = $B/dh0"
+    fi
     echo "serial_port = $B/pty/amiga"
     echo "floppy_drive_volume = 0"
     if [ "$MODE" != shot ] && [ -n "${FULLSCREEN:-}" ]; then
