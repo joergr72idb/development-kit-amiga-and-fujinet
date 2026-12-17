@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""amiga_mcp.py - an MCP server (stdio) for the Commodore Amiga in FS-UAE, with FujiNet on the
+serial port.
+
+An AI agent (Claude Code: the kit's .mcp.json) drives the emulated Amiga and debugs a program in
+it: the screen as a picture and as text, keys and joystick, memory, registers, disassembly, the
+exec tasks and libraries, pause and frame steps, and the FujiBus traffic on the serial line.
+It talks to the kit's control module inside FS-UAE (patches/fs-uae-kit.patch, kitctl.c) through
+the socket build/mcp/amiga.sock: start FS-UAE first with make mcp [PROGRAM=..] [MCP_HIDDEN=1].
+
+Python standard library, plus Pillow for the screen text (tools/amitext.py).
+Addresses: $C00000, 0xC00000, 12582912, a register (a6), each with +/- offsets: "a6+$22".
+"""
+import base64
+import glob
+import json
+import os
+import re
+import socket
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from m68kdis import dis  # noqa: E402
+import amikeys  # noqa: E402
+
+KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BUILD = os.path.join(KIT, "build")
+SOCK = os.path.join(BUILD, "mcp", "amiga.sock")
+PROTO = "2025-06-18"
+REGS = [f"d{i}" for i in range(8)] + [f"a{i}" for i in range(8)] + ["pc", "sr", "usp", "isp"]
+# exec.library: ExecBase fields and node/task offsets (NDK 3.2 exec/execbase.h, nodes.h, tasks.h)
+EB_THISTASK, EB_DEVLIST, EB_LIBLIST, EB_READY, EB_WAIT = 0x114, 0x15E, 0x17A, 0x196, 0x1A4
+LN_TYPE, LN_PRI, LN_NAME = 8, 9, 10
+TC_STATE, TC_SPREG = 0x0F, 0x36
+LIB_VERSION, LIB_REVISION, LIB_OPENCNT = 0x14, 0x16, 0x20
+TASK_STATES = {0: "invalid", 1: "added", 2: "running", 3: "ready", 4: "waiting", 5: "exception",
+               6: "removed"}
+
+
+class Error(Exception):
+    pass
+
+
+class Session:
+    def __init__(self):
+        self.sock = None
+        self.f = None
+
+    # ---- the socket
+    def q(self, line, timeout=10):
+        for attempt in (0, 1):
+            try:
+                if not self.f:
+                    self.sock = socket.socket(socket.AF_UNIX)
+                    self.sock.connect(SOCK)
+                    self.f = self.sock.makefile("rw", encoding="latin-1")
+                self.sock.settimeout(timeout)
+                self.f.write(line + "\n")
+                self.f.flush()
+                out = []
+                while True:
+                    ln = self.f.readline()
+                    if not ln:
+                        raise OSError("closed")
+                    ln = ln.rstrip("\n")
+                    if ln == ".":
+                        break
+                    out.append(ln)
+                break
+            except OSError as e:
+                self.f = None
+                if line == "quit":
+                    return ["ok"]
+                if attempt:
+                    raise Error(f"no connection to FS-UAE ({SOCK}: {e}) - start it first: "
+                                "make mcp [PROGRAM=/abs/path] [MCP_HIDDEN=1] in the kit")
+        if not out or out[0] != "ok":
+            raise Error(out[0][4:] if out and out[0].startswith("err") else f"answer {out!r}")
+        return out[1:]
+
+    def kv(self, lines):
+        return dict(ln.split(" ", 1) for ln in lines if " " in ln)
+
+    def regs(self):
+        return {k: int(v, 16) for k, v in self.kv(self.q("regs")).items()}
+
+    # ---- memory
+    def mem(self, addr, n):
+        hexs = "".join(self.q(f"peek {addr & 0xFFFFFF:x} {n}"))
+        return [None if hexs[i:i + 2] == "--" else int(hexs[i:i + 2], 16)
+                for i in range(0, len(hexs), 2)]
+
+    def long(self, addr):
+        b = self.mem(addr, 4)
+        if None in b:
+            raise Error(f"${addr:06X} is not readable")
+        return int.from_bytes(bytes(b), "big")
+
+    def word(self, addr):
+        b = self.mem(addr, 2)
+        return int.from_bytes(bytes(x or 0 for x in b), "big")
+
+    def cstr(self, addr, maxlen=64):
+        if not addr:
+            return ""
+        b = self.mem(addr, maxlen)
+        out = []
+        for x in b:
+            if not x:
+                break
+            out.append(chr(x))
+        return "".join(out)
+
+    def addr(self, text, regs=None):
+        """$hex, 0xhex, decimal, or a register, with +/- terms."""
+        if text is None or str(text).strip() == "":
+            raise Error("an address is needed")
+        total = 0
+        for sign, term in re.findall(r"([+-]?)\s*([^+\-\s]+)", str(text).replace(" ", "")):
+            t = term.lower()
+            if t in REGS:
+                regs = regs or self.regs()
+                v = regs[t]
+            elif t.startswith("$"):
+                v = int(t[1:], 16)
+            elif t.startswith("0x"):
+                v = int(t, 16)
+            elif t.isdigit():
+                v = int(t)
+            else:
+                raise Error(f"cannot read the address {term!r} ($hex, 0xhex, decimal, d0-a7, pc)")
+            total += -v if sign == "-" else v
+        return total & 0xFFFFFF
+
+    def exec_list(self, head, limit=200):
+        """the nodes of an exec list (struct List at head): addresses."""
+        nodes, n = [], self.long(head)
+        while n and len(nodes) < limit:
+            succ = self.long(n)
+            if not succ:
+                break
+            nodes.append(n)
+            n = succ
+        return nodes
+
+    # ---- screen
+    def shot(self, path=None):
+        path = os.path.abspath(path or os.path.join(BUILD, "mcp", "screen.png"))
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        self.q(f"shot {path}")
+        end = time.time() + 5
+        while time.time() < end:
+            if os.path.exists(path) and self.kv(self.q("status")).get("shot") == "0":
+                return path
+            time.sleep(0.05)
+        raise Error("no screenshot within 5 s (is the emulator paused in a window that is hidden?)")
+
+    def text(self):
+        import amitext
+        from PIL import Image
+        fonts = sorted(glob.glob(os.path.join(BUILD, "font-*.txt")))
+        font = os.path.join(BUILD, "font-aros.txt")
+        if not os.path.exists(font):
+            if not fonts:
+                raise Error("no font for the text reader: make font in the kit")
+            font = fonts[0]
+        return amitext.read(Image.open(self.shot()), amitext.load_font(font))
+
+    def queue_len(self):
+        return int(self.kv(self.q("status")).get("queue", "0"))
+
+    def send_steps(self, steps, wait=True):
+        for i in range(0, len(steps), 200):     # one line per 200 steps
+            self.q("keys " + ";".join(steps[i:i + 200]))
+        if wait:
+            frames = sum(int(s.split()[1]) for s in steps if s.startswith("wait"))
+            end = time.time() + frames / 50 * 3 + 5
+            while time.time() < end:
+                st = self.kv(self.q("status"))
+                if st.get("queue") == "0":
+                    return
+                if st.get("paused") == "1":
+                    return
+                time.sleep(0.05)
+            raise Error("the keys were not all played in time")
+
+    # ---- tools
+    def t_status(self):
+        st = self.kv(self.q("status"))
+        r = self.regs()
+        return (f"frame {st['frame']} ({int(st['frame']) / 50:.1f} s since power-on), "
+                f"{'paused' if st['paused'] == '1' else 'running'}, keys queued: {st['queue']}\n"
+                f"pc ${r['pc']:06X} sr ${r['sr']:04X} "
+                f"({'supervisor' if r['sr'] & 0x2000 else 'user'} mode)")
+
+    def t_screenshot(self, path=None):
+        p = self.shot(path)
+        with open(p, "rb") as f:
+            data = base64.b64encode(f.read()).decode()
+        return [{"type": "image", "data": data, "mimeType": "image/png"},
+                {"type": "text", "text": f"saved: {p}"}]
+
+    def t_screen_text(self):
+        return self.text()
+
+    def t_wait_for_text(self, text, timeout_ms=30000):
+        end = time.time() + timeout_ms / 1000
+        while True:
+            t = self.text()
+            if text in t:
+                return t
+            if time.time() > end:
+                raise Error(f"{text!r} did not appear within {timeout_ms} ms; the screen:\n{t}")
+            time.sleep(0.5)
+
+    def t_type_text(self, text):
+        self.send_steps(amikeys.type_steps(text))
+        return f"typed {len(text)} characters"
+
+    def t_press_key(self, key, frames=3):
+        try:
+            self.send_steps(amikeys.key_steps(key, int(frames)))
+        except amikeys.ScriptError as e:
+            raise Error(str(e))
+        return f"pressed {key}"
+
+    def t_joystick(self, direction, frames=10, port=2):
+        try:
+            self.send_steps(amikeys.joy_steps(1 if int(port) == 1 else 2, direction, int(frames)))
+        except amikeys.ScriptError as e:
+            raise Error(str(e))
+        return f"joystick {direction} in port {port}, {frames} frames"
+
+    def t_keys(self, script, wait=True):
+        try:
+            steps = amikeys.compile_script(script)
+        except amikeys.ScriptError as e:
+            raise Error(str(e))
+        self.send_steps(steps, wait)
+        return f"{len(steps)} steps {'played' if wait else 'queued'}"
+
+    def t_pause(self):
+        self.q("pause")
+        return "paused (the emulation stops after the current frame)"
+
+    def t_resume(self):
+        self.q("resume")
+        return "running"
+
+    def t_run_frames(self, frames=50):
+        self.q(f"step {int(frames)}")
+        end = time.time() + int(frames) / 50 * 3 + 5
+        while time.time() < end:
+            if self.kv(self.q("status")).get("paused") == "1":
+                return f"ran {frames} frames, paused - {self.t_status()}"
+            time.sleep(0.02)
+        raise Error("the frames did not run in time")
+
+    def t_registers(self):
+        r = self.regs()
+        lines = ["  ".join(f"d{i} {r[f'd{i}']:08X}" for i in range(8)),
+                 "  ".join(f"a{i} {r[f'a{i}']:08X}" for i in range(8)),
+                 f"pc {r['pc']:06X}  sr {r['sr']:04X}  usp {r['usp']:08X}  isp {r['isp']:08X}"]
+        try:
+            text, _ = dis(lambda a: self.mem(a, 1)[0] or 0, r["pc"])
+            lines.append(f"next: {r['pc']:06X}  {text}")
+        except Exception:
+            pass
+        return "\n".join(lines) + "\n(the registers between two frames - pause first for a still picture)"
+
+    def t_read_memory(self, addr, length=64):
+        a, n = self.addr(addr), max(1, min(int(length), 4096))
+        b = self.mem(a, n)
+        out = []
+        for i in range(0, n, 16):
+            row = b[i:i + 16]
+            hx = " ".join("--" if x is None else f"{x:02X}" for x in row)
+            asc = "".join(chr(x) if x is not None and 32 <= x < 127 else "." for x in row)
+            out.append(f"{a + i:06X}  {hx:<47}  {asc}")
+        return "\n".join(out)
+
+    def t_write_memory(self, addr, data):
+        a = self.addr(addr)
+        hx = re.sub(r"[\s,]", "", data)
+        if not re.fullmatch(r"([0-9a-fA-F]{2})+", hx):
+            raise Error("data: hex bytes, e.g. '4e71 4e71'")
+        self.q(f"poke {a:x} {hx}")
+        return f"{len(hx) // 2} bytes written at ${a:06X}"
+
+    def t_disassemble(self, addr=None, count=16):
+        regs = self.regs()
+        a = self.addr(addr, regs) if addr not in (None, "") else regs["pc"]
+        cache = {}
+
+        def rd(x):
+            x &= 0xFFFFFF
+            if x not in cache:
+                base = x & ~0xFF
+                for i, v in enumerate(self.mem(base, 256)):
+                    cache[base + i] = v or 0
+            return cache[x]
+        out = []
+        for _ in range(max(1, min(int(count), 200))):
+            text, n = dis(rd, a)
+            out.append(f"{'>' if a == regs['pc'] else ' '}{a:06X}  {text}")
+            a += n
+        return "\n".join(out)
+
+    def t_tasks(self):
+        eb = self.long(4)
+        this = self.long(eb + EB_THISTASK)
+        rows = []
+        for label, nodes in (("ThisTask", [this] if this else []),
+                             ("ready", self.exec_list(eb + EB_READY)),
+                             ("waiting", self.exec_list(eb + EB_WAIT))):
+            for t in nodes:
+                b = self.mem(t + LN_TYPE, 2)
+                kind = {1: "task", 13: "process"}.get(b[0], f"type {b[0]}")
+                pri = b[1] - 256 if b[1] and b[1] > 127 else b[1]
+                name = self.cstr(self.long(t + LN_NAME))
+                rows.append(f"{label:8} ${t:06X} {kind:8} pri {pri:4}  sp ${self.long(t + TC_SPREG):06X}  {name}")
+        return f"ExecBase ${eb:06X}\n" + "\n".join(rows)
+
+    def t_libraries(self):
+        eb = self.long(4)
+        rows = []
+        for title, head in (("library", eb + EB_LIBLIST), ("device", eb + EB_DEVLIST)):
+            for n in self.exec_list(head):
+                rows.append(f"{title:8} ${n:06X} v{self.word(n + LIB_VERSION)}.{self.word(n + LIB_REVISION)}"
+                            f"  open {self.word(n + LIB_OPENCNT)}  {self.cstr(self.long(n + LN_NAME))}")
+        return "\n".join(rows)
+
+    def t_serial_log(self, lines=40):
+        """the last lines of the byte log of the serial cable (FujiBus packets)."""
+        p = os.path.join(BUILD, "logs", "line.log")
+        if not os.path.exists(p):
+            raise Error("no build/logs/line.log - is make mcp running?")
+        with open(p, encoding="utf-8", errors="replace") as f:
+            tail = f.readlines()[-max(1, min(int(lines), 500)):]
+        return "".join(tail) or "(empty: nothing on the serial line yet)"
+
+    def t_fujinet_log(self, lines=40):
+        p = os.path.join(BUILD, "logs", "fujinet-pc.log")
+        if not os.path.exists(p):
+            raise Error("no build/logs/fujinet-pc.log - is make mcp running?")
+        with open(p, encoding="utf-8", errors="replace") as f:
+            tail = f.readlines()[-max(1, min(int(lines), 500)):]
+        return "".join(tail)
+
+    def t_reset(self, hard=False):
+        self.q("reset hard" if hard else "reset")
+        return "reset - AROS boots again from DH0: (about 10 s)"
+
+    def t_quit(self):
+        self.q("quit")
+        return "FS-UAE closed (make mcp ends, with FujiNet-PC and the serial cable)"
+
+
+ADDR = {"type": "string", "description": "$hex, 0xhex, decimal or a register (a6), with +/- offsets"}
+TOOLS = [
+    ("status", "Frame counter, running or paused, keys still queued, PC.", {}),
+    ("screenshot", "A PNG of the Amiga screen.", {"path": {"type": "string", "description": "also save it here"}}),
+    ("screen_text", "The screen as text (read with the system font: shell windows, console output).", {}),
+    ("wait_for_text", "Read the screen every 0.5 s until it contains text; returns the screen.",
+     {"text": {"type": "string"}, "timeout_ms": {"type": "integer"}}, ["text"]),
+    ("type_text", "Type on the Amiga keyboard (US layout, as AROS's; \\n = Return). Waits until typed "
+                  "(6 frames a key).", {"text": {"type": "string"}}, ["text"]),
+    ("press_key", "One key: a character, RETURN ENTER SPACE ESC TAB BACKSPACE DEL HELP UP DOWN LEFT RIGHT "
+                  "F1-F10, or with CTRL+/SHIFT+/ALT+/AMIGA+/RAMIGA+ (e.g. CTRL+C = break in the shell).",
+     {"key": {"type": "string"}, "frames": {"type": "integer", "description": "held (3)"}}, ["key"]),
+    ("joystick", "Joystick: up down left right fire, or combined (up+fire). Port 2 is the game port.",
+     {"direction": {"type": "string"}, "frames": {"type": "integer"}, "port": {"type": "integer"}}, ["direction"]),
+    ("keys", "A key script as in make shot KEYS=: 'wait 500ms; type dir\\n; key CTRL+C; joy fire'. "
+             "wait N = frames, wait Nms = milliseconds.",
+     {"script": {"type": "string"}, "wait": {"type": "boolean", "description": "until played (true)"}},
+     ["script"]),
+    ("pause", "Stop the emulation after the current frame.", {}),
+    ("resume", "Let the paused Amiga run on.", {}),
+    ("run_frames", "Run N frames (50 = 1 s of Amiga time), then pause.", {"frames": {"type": "integer"}}),
+    ("registers", "The 68000 registers (taken between two frames) and the next instruction.", {}),
+    ("read_memory", "A hex dump (the custom chips and CIAs, $D80000-$DFFFFF and $BF0000-$BFFFFF, are not read: "
+                    "reading them changes them).",
+     {"addr": ADDR, "length": {"type": "integer", "description": "bytes (64, at most 4096)"}}, ["addr"]),
+    ("write_memory", "Write bytes into RAM.",
+     {"addr": ADDR, "data": {"type": "string", "description": "hex, e.g. '4e71 4e71'"}}, ["addr", "data"]),
+    ("disassemble", "Disassemble 68000 code (default: at the PC).", {"addr": ADDR, "count": {"type": "integer"}}),
+    ("tasks", "exec's tasks and processes: running, ready, waiting - name, priority, stack pointer.", {}),
+    ("libraries", "The open libraries and devices with versions (serial.device is missing under AROS's ROM).", {}),
+    ("serial_log", "The last lines of the serial line's byte log: FujiBus packets (AM> = from the Amiga) and "
+                   "AROS's boot log.", {"lines": {"type": "integer"}}),
+    ("fujinet_log", "The last lines of FujiNet-PC's log.", {"lines": {"type": "integer"}}),
+    ("reset", "Reset the Amiga (it boots again from DH0:).", {"hard": {"type": "boolean"}}),
+    ("quit", "Close FS-UAE.", {}),
+]
+
+
+def tool_list():
+    out = []
+    for t in TOOLS:
+        schema = {"type": "object", "properties": t[2]}
+        if len(t) > 3:
+            schema["required"] = t[3]
+        out.append({"name": t[0], "description": t[1], "inputSchema": schema})
+    return out
+
+
+def main():
+    s = Session()
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        mid, method = msg.get("id"), msg.get("method")
+        if mid is None:
+            continue
+        if method == "initialize":
+            res = {"protocolVersion": msg.get("params", {}).get("protocolVersion", PROTO),
+                   "capabilities": {"tools": {}},
+                   "serverInfo": {"name": "amiga", "version": "0.1"},
+                   "instructions": "Commodore Amiga in FS-UAE (AROS ROM, or KICKSTART=; DH0: = the program "
+                                   "folder build/dh0), FujiNet-PC on the serial port. Start FS-UAE first: "
+                                   "make mcp [PROGRAM=/abs/path] [MCP_HIDDEN=1] in the kit."}
+        elif method == "tools/list":
+            res = {"tools": tool_list()}
+        elif method == "tools/call":
+            p = msg.get("params", {})
+            fn = getattr(s, "t_" + p.get("name", ""), None)
+            try:
+                if fn is None:
+                    raise Error(f"unknown tool {p.get('name')}")
+                r = fn(**(p.get("arguments") or {}))
+                content = r if isinstance(r, list) else [{"type": "text", "text": r}]
+                res = {"content": content}
+            except Error as e:
+                res = {"content": [{"type": "text", "text": str(e)}], "isError": True}
+            except Exception as e:      # a tool must not end the server
+                res = {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True}
+        elif method == "ping":
+            res = {}
+        else:
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": method}}),
+                  flush=True)
+            continue
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": res}), flush=True)
+
+
+if __name__ == "__main__":
+    main()

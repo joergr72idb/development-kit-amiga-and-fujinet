@@ -4,6 +4,10 @@
 #   tools/amirun.sh run  PROGRAM            a window; closing it stops everything
 #   tools/amirun.sh shot PROGRAM FRAMES     no window: frame FRAMES (50 a second) to build/shot.png,
 #                                           the text screen to build/shot.txt, then everything stops
+#   tools/amirun.sh mcp  PROGRAM            like run, with the control socket build/mcp/amiga.sock
+#                                           for tools/amiga_mcp.py (MCP_HIDDEN=1: no window)
+#
+# KEYS='wait 20000ms; type dir\n': a key script (tools/amikeys.py), played from power-on.
 #
 # What runs:
 #   build/dh0/       drive DH0: (a folder on the PC, FS-UAE's directory hard drive): the program,
@@ -20,8 +24,8 @@
 set -e
 K="$(cd "$(dirname "$0")/.." && pwd)"
 B="$K/build"
-MODE=${1:?usage: tools/amirun.sh run|shot PROGRAM [FRAMES]}
-PROG=${2:?usage: tools/amirun.sh run|shot PROGRAM [FRAMES]}
+MODE=${1:?usage: tools/amirun.sh run|shot|mcp PROGRAM [FRAMES]}
+PROG=${2:?usage: tools/amirun.sh run|shot|mcp PROGRAM [FRAMES]}
 FRAMES=${3:-1500}
 MODEL=${MODEL:-A500}
 WEB_PORT=${WEB_PORT:-8016}
@@ -60,17 +64,35 @@ CFG="$B/fs-uae/kit.fs-uae"
     echo "[fs-uae]"
     echo "base_dir = $B/fs-uae/base"
     echo "amiga_model = $MODEL"
-    [ -n "$KICKSTART" ] && echo "kickstart_file = $KICKSTART"
+    if [ -n "${KICKSTART:-}" ]; then echo "kickstart_file = $KICKSTART"; fi
     echo "hard_drive_0 = $B/dh0"
     echo "serial_port = $B/pty/amiga"
     echo "floppy_drive_volume = 0"
     echo "fullscreen = 0"
-    [ "$MODE" = shot ] && echo "sound = 0"
+    if [ "$MODE" = shot ] || [ -n "${MCP_HIDDEN:-}" ]; then echo "sound = 0"; fi
 } > "$CFG"
+
+# the key script, as FS-UAE's low-level steps (patches/fs-uae-kit.patch)
+unset FSUAE_KEYS FSUAE_MCP
+if [ -n "${KEYS:-}" ]; then
+    python3 -I "$K/tools/amikeys.py" "$KEYS" > "$B/keys.txt"
+    export FSUAE_KEYS="$B/keys.txt"
+fi
 
 case "$MODE" in
 run)
     "$FSUAE" "$CFG" > "$B/logs/fs-uae.log" 2>&1
+    ;;
+mcp)
+    mkdir -p "$B/mcp"
+    export FSUAE_MCP="$B/mcp/amiga.sock"
+    echo "FS-UAE with the control socket build/mcp/amiga.sock - quit with the MCP tool quit or Ctrl+C"
+    if [ -n "${MCP_HIDDEN:-}" ]; then
+        SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy "$FSUAE" "$CFG" > "$B/logs/fs-uae.log" 2>&1
+    else
+        "$FSUAE" "$CFG" > "$B/logs/fs-uae.log" 2>&1
+    fi
+    rm -f "$FSUAE_MCP"
     ;;
 shot)
     rm -f "$B/shot.png" "$B/shot.txt"
@@ -84,5 +106,5 @@ shot)
     echo "screenshot: build/shot.png, text screen: build/shot.txt"
     ;;
 *)
-    echo "mode: run or shot" >&2; exit 2 ;;
+    echo "mode: run, shot or mcp" >&2; exit 2 ;;
 esac

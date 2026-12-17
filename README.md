@@ -38,6 +38,8 @@ make shot                   # no window: build/shot.png and build/shot.txt (the 
 make shot PROGRAM=/abs/path/to/program SHOT_MS=30000
 make run MODEL=A1200        # another Amiga model (FS-UAE's amiga_model)
 make run KICKSTART=/path/to/kick.rom    # your own Kickstart ROM (never put it in the kit)
+make shot SHOT_MS=30000 KEYS='wait 20000ms; type echo hello\n'    # with a key script
+make mcp                    # FS-UAE for the MCP server (MCP_HIDDEN=1: no window)
 ```
 
 `samples/hello.c` prints a greeting, then fetches `http://127.0.0.1:6816/hello.txt` through
@@ -88,14 +90,52 @@ So the same program works with AROS in the emulator and with a real Kickstart on
 
 ## make shot
 
-FS-UAE runs with SDL's offscreen driver. The patch `patches/fs-uae-shot.patch` saves emulated
+FS-UAE runs with SDL's offscreen driver. The patch `patches/fs-uae-kit.patch` saves emulated
 frame N (`FSUAE_SHOT`, `FSUAE_SHOT_FRAMES`) and quits. `tools/amitext.py` reads the text from the
 picture by comparing every 8x8 cell with the system font. The Amiga itself writes that font
 (`make font` runs `tools/fontdump.c`, which reads `GfxBase->DefaultFont`) to `build/font-aros.txt`,
 or `build/font-<rom name>.txt` with `KICKSTART=`. `make shot` does this once by itself when the file is
 missing. The font belongs to the ROM, so it is not in git.
 
-Not yet: `KEYS` (key scripts) and an MCP server.
+## Key scripts (KEYS)
+
+`KEYS` works with `make shot`, `make run` and `make mcp`. The script plays from power-on, frame by
+frame inside FS-UAE, so a shot always sees the same thing. Commands are separated by `;` or new
+lines:
+
+| Command | What |
+|---|---|
+| `wait Nms` / `wait N` | milliseconds / frames (50 a second) |
+| `type TEXT` | types TEXT on the US keyboard (AROS's layout); `\n` = Return, `\t` = Tab |
+| `key NAME [N]` | RETURN ENTER SPACE ESC TAB BACKSPACE DEL HELP UP DOWN LEFT RIGHT F1-F10, a character, or with `CTRL+` `SHIFT+` `ALT+` `AMIGA+` `RAMIGA+` (e.g. `CTRL+C`); held N frames (3) |
+| `joy DIR [N]` | joystick in port 2 (the game port): up down left right fire, combined as `up+fire`; held N frames (10) |
+| `joy1 DIR [N]` | the same in port 1 (the mouse port) |
+
+AROS boots in about 10 s and the program then runs, so start a script with a wait, e.g.
+`KEYS='wait 20000ms; type dir\n'`. `tools/amikeys.py` turns a script into the steps that the kit's
+FS-UAE patch plays.
+
+## MCP server
+
+`tools/amiga_mcp.py` (registered in `.mcp.json` as `amiga`) lets Claude Code drive and debug the
+emulated Amiga. Start FS-UAE first:
+
+```sh
+make mcp PROGRAM=/abs/path/to/program      # a window; MCP_HIDDEN=1: none
+```
+
+Then the tools are:
+- **Screen:** `screenshot`, `screen_text`, `wait_for_text`.
+- **Input:** `type_text`, `press_key`, `joystick`, `keys` (a key script).
+- **Run control:** `pause`, `resume`, `run_frames`, `reset`, `quit`.
+- **Debugging:** `registers`, `read_memory`, `write_memory`, `disassemble`, `tasks` (exec's task
+  lists), `libraries` (libraries and devices with versions).
+- **FujiNet:** `serial_log` (the FujiBus bytes on the serial line), `fujinet_log`.
+
+The server talks to a small control module in FS-UAE (`patches/fs-uae-kit.patch`) through the socket
+`build/mcp/amiga.sock`. The module runs between two frames, in the emulation thread. Memory reads
+skip the custom chips and CIAs: reading their registers changes them (SERDATR gives the received
+byte away).
 
 ## Files
 
@@ -106,7 +146,9 @@ Not yet: `KEYS` (key scripts) and an MCP server.
 | `tools/ptybridge.py`, `tools/fujinet-pc.sh` | virtual serial cable and FujiNet-PC (from fujinet-st) |
 | `tools/amitext.py`, `tools/fontdump.c` | the text reader, and the Amiga program that writes its font |
 | `lib/fujinet/` | FujiBus and fujinet-lib's network calls for the Amiga |
-| `patches/fs-uae-shot.patch` | FS-UAE: one frame to PNG, then quit |
+| `patches/fs-uae-kit.patch` | FS-UAE: one frame to PNG (make shot), key scripts, the control socket |
+| `tools/amiga_mcp.py`, `.mcp.json`, `tools/m68kdis.py` | the MCP server, and its 68000 disassembler (from the QL kit) |
+| `tools/amikeys.py` | key scripts to FS-UAE steps |
 | `samples/hello.c`, `www/` | the sample and the test web page |
 | `retrokit.json` | the kit described for the Retro Workbench |
 
@@ -118,7 +160,7 @@ The kit's own files are MIT (LICENSE), except:
 - `lib/fujinet/`, `tools/ptybridge.py` and `tools/fujinet-pc.sh`: GPL-3.0 (LICENSE-GPL-3.0), like the repositories
   they come from (fujinet-st, fujinet-ql, fujinet-cpc) and like fujinet-lib and fujinet-firmware.
   A program linked with `lib/fujinet` falls under the GPL-3.0 when it is passed on.
-- `patches/fs-uae-shot.patch`: a change to FS-UAE, GPL-2.0 like FS-UAE.
+- `patches/fs-uae-kit.patch`: a change to FS-UAE, GPL-2.0 like FS-UAE.
 
 The setup downloads the following; the kit does not contain them:
 - vbcc: free for non-commercial use, see its documentation.

@@ -7,7 +7,7 @@
 #               for Linux x64 (its m68k-amigaos target: startup code, C library, amiga.lib)
 #   ndk         Hyperion's NDK 3.2 (Aminet dev/misc/NDK3.2): the OS headers (exec/, devices/, ...)
 #   fs-uae      FS-UAE 3.1.66 built from its release tarball, with the kit's patch for make shot
-#               (patches/fs-uae-shot.patch). Comes with AROS's free Kickstart replacement.
+#               (patches/fs-uae-kit.patch). Comes with AROS's free Kickstart replacement.
 #   fujinet-pc  fujinet-firmware built as RS232 (tools/fujinet-pc.sh build): copied from
 #               ../fujinet-ql or ../fujinet-st when one has the same revision, else ~15 min
 #
@@ -81,7 +81,7 @@ setup_fsuae() {
     sha "fs-uae-$FSUAE_VER.tar.xz" "$FSUAE_SHA256" strict
     rm -rf "$SRC/fs-uae-$FSUAE_VER"
     tar -xJf "$DL/fs-uae-$FSUAE_VER.tar.xz" -C "$SRC"
-    ( cd "$SRC/fs-uae-$FSUAE_VER" && sed '1d' "$K/patches/fs-uae-shot.patch" | patch -p1 &&
+    ( cd "$SRC/fs-uae-$FSUAE_VER" && sed '1d' "$K/patches/fs-uae-kit.patch" | patch -p1 &&
       ./configure --prefix="$OPT/fs-uae" --without-libmpeg2 --disable-caps \
           --disable-qemu-cpu --disable-qemu-slirp &&
       make -j"$JOBS" && rm -rf "$OPT/fs-uae" && make install ) >"$LOG/fs-uae.log" 2>&1

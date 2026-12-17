@@ -1,0 +1,461 @@
+FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key scripts (FSUAE_KEYS) and the control socket for the MCP server (FSUAE_MCP). GPL-2.0, like FS-UAE.
+--- a/libfsemu/src/emu/render.c
++++ b/libfsemu/src/emu/render.c
+@@ -56,6 +56,10 @@
+ #define FLAT 1
+ 
+ // menu transition
++/* development-kit-amiga-and-fujinet: screenshot on request (src/fs-uae/kitctl.c) */
++volatile int g_kit_shot_req;
++char g_kit_shot_path[1024];
++
+ static double g_menu_transition = 0.0;
+ static double g_menu_transition_target = 0.0;
+ 
+@@ -482,6 +486,28 @@
+         g_crop.h = height;
+     }
+ 
++    // Amiga development kit: FSUAE_SHOT=file.png FSUAE_SHOT_FRAMES=N saves emulated frame N (the
++    // whole frame, borders included) and quits - a headless run for make shot (SDL offscreen).
++    {
++        static int shot_frame = -2;
++        static const char *shot_path = NULL;
++        if (shot_frame == -2) {
++            const char *n = getenv("FSUAE_SHOT_FRAMES");
++            shot_path = getenv("FSUAE_SHOT");
++            shot_frame = (n && shot_path && shot_path[0]) ? atoi(n) : -1;
++        }
++        if (g_kit_shot_req) {           /* the control socket's shot command (kitctl.c) */
++            save_screenshot(g_kit_shot_path, 0, 0, width, height, 1, frame, width, height, bpp);
++            g_kit_shot_req = 0;
++        }
++        if (shot_frame >= 0 && buffer->seq >= shot_frame) {
++            save_screenshot(shot_path, 0, 0, width, height, 1, frame,
++                    width, height, bpp);
++            shot_frame = -1;
++            fs_emu_quit();
++        }
++    }
++
+     // g_fs_emu_screenshot is set to 1 when screenshot command is executed
+     // (keyboard shortcut), but screenshot is saved here, as soon as possible.
+ 
+--- a/src/fs-uae/main.c
++++ b/src/fs-uae/main.c
+@@ -326,6 +326,8 @@
+     fs_emu_msleep(5);
+ }
+ 
++#include "kitctl.c"
++
+ static void event_handler(int line)
+ {
+     // printf("%d\n", line);
+@@ -346,6 +348,7 @@
+     //printf("event_handler frame=%d\n", frame);
+ 
+     fs_uae_record_frame(g_fs_uae_frame);
++    kit_frame();
+ 
+     /*
+     int64_t t = fs_emu_monotonic_time();
+--- a/src/od-fs/libamiga.cpp
++++ b/src/od-fs/libamiga.cpp
+@@ -691,3 +691,33 @@
+     return TRUE;
+ }
+ 
++
++/* development-kit-amiga-and-fujinet: memory and registers for the kit's control socket
++   (src/fs-uae/kitctl.c). Called from the emulation thread between frames. */
++#include "newcpu.h"
++
++int amiga_kit_peek(uint32_t addr)
++{
++    if (!valid_address(addr, 1))
++        return -1;
++    return get_byte(addr) & 0xff;
++}
++
++int amiga_kit_poke(uint32_t addr, int value)
++{
++    if (!valid_address(addr, 1))
++        return -1;
++    put_byte(addr, value & 0xff);
++    return 0;
++}
++
++void amiga_kit_regs(uint32_t *r)
++{
++    for (int i = 0; i < 16; i++)
++        r[i] = regs.regs[i];
++    MakeSR();
++    r[16] = m68k_getpc();
++    r[17] = regs.sr;
++    r[18] = regs.usp;
++    r[19] = regs.isp;
++}
+--- a/src/od-fs/include/uae/uae.h
++++ b/src/od-fs/include/uae/uae.h
+@@ -228,6 +228,11 @@
+ 
+ int amiga_send_input_event(int input_event, int state);
+ 
++/* development-kit-amiga-and-fujinet: memory and registers for the kit's control socket */
++int amiga_kit_peek(uint32_t addr);
++int amiga_kit_poke(uint32_t addr, int value);
++void amiga_kit_regs(uint32_t *r);
++
+ void amiga_write_config(const char *path);
+ 
+ void amiga_add_key_dir(const char *path);
+--- a/src/fs-uae/kitctl.c
++++ b/src/fs-uae/kitctl.c
+@@ -0,0 +1,346 @@
++/* kitctl.c - the Amiga kit's control of FS-UAE (development-kit-amiga-and-fujinet,
++ * patches/fs-uae-kit.patch). Included by main.c; runs in the emulation thread, once per frame.
++ *
++ * Key player: FSUAE_KEYS = a file of low-level steps, one per line or separated by ';':
++ *     ev NAME STATE    an input event from inputevents.def (KEY_A, KEY_RETURN, JOY2_UP, ...), 1/0
++ *     wait N           N emulated frames
++ * (tools/amikeys.py turns the kit's key scripts - type, key, joy, wait Nms - into these steps.)
++ *
++ * Control socket: FSUAE_MCP = path of a Unix socket (one client at a time). Line commands, the
++ * answer is "ok" or "err TEXT", then lines, then ".":
++ *     status | regs | peek ADDR LEN | poke ADDR HEXBYTES | keys STEPS | shot PATH
++ *     pause | resume | step N | reset [hard] | quit
++ * ADDR in hex. peek/poke refuse the custom chips and CIAs (D80000-DFFFFF, BF0000-BFFFFF): reading
++ * their registers changes them (SERDATR gives away the received byte, for one).
++ */
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++extern volatile int g_kit_shot_req;         /* render.c: save the next frame to g_kit_shot_path */
++extern char g_kit_shot_path[1024];
++
++static const char *kit_event_names[] = {
++    "ZERO",
++#undef DEFEVENT
++#undef DEFEVENT2
++#define DEFEVENT(A, B, C, D, E, F) #A,
++#define DEFEVENT2(A, B, B2, C, D, E, F, G) #A,
++#include "../inputevents.def"
++#undef DEFEVENT
++#undef DEFEVENT2
++};
++#define KIT_EVENTS ((int)(sizeof(kit_event_names) / sizeof(kit_event_names[0])))
++
++typedef struct { int event; int state; int wait; } kit_step;   /* event < 0: wait frames */
++static kit_step *kit_q;
++static int kit_qn, kit_qcap, kit_qpos, kit_wait_left;
++static int kit_paused, kit_step_left = -1;
++static int kit_srv = -1, kit_cli = -1;
++static char kit_in[8192];
++static int kit_inn;
++static GString *kit_out;
++
++static int kit_event(const char *name)
++{
++    for (int i = 1; i < KIT_EVENTS; i++)
++        if (strcmp(kit_event_names[i], name) == 0)
++            return i;
++    return -1;
++}
++
++static void kit_push(int event, int state, int wait)
++{
++    if (kit_qn == kit_qcap) {
++        kit_qcap = kit_qcap ? kit_qcap * 2 : 256;
++        kit_q = g_realloc(kit_q, kit_qcap * sizeof(kit_step));
++    }
++    kit_q[kit_qn].event = event;
++    kit_q[kit_qn].state = state;
++    kit_q[kit_qn].wait = wait;
++    kit_qn++;
++}
++
++/* parse steps ("ev NAME S", "wait N"), separated by ';' or newlines; NULL or an error text */
++static const char *kit_parse(char *s)
++{
++    static char err[128];
++    char *save = NULL;
++    for (char *t = strtok_r(s, ";\n", &save); t; t = strtok_r(NULL, ";\n", &save)) {
++        char name[64];
++        int n;
++        while (*t == ' ' || *t == '\t' || *t == '\r')
++            t++;
++        if (*t == 0 || *t == '#')
++            continue;
++        if (sscanf(t, "wait %d", &n) == 1 && n >= 0) {
++            kit_push(-1, 0, n);
++        } else if (sscanf(t, "ev %63s %d", name, &n) == 2) {
++            int e = kit_event(name);
++            if (e < 0) {
++                snprintf(err, sizeof(err), "unknown event %s", name);
++                return err;
++            }
++            kit_push(e, n ? 1 : 0, 0);
++        } else {
++            snprintf(err, sizeof(err), "bad step: %.60s", t);
++            return err;
++        }
++    }
++    return NULL;
++}
++
++static void kit_play(void)
++{
++    if (kit_wait_left > 0) {
++        kit_wait_left--;
++        return;
++    }
++    while (kit_qpos < kit_qn) {
++        kit_step *st = &kit_q[kit_qpos++];
++        if (st->event < 0) {
++            if (st->wait > 0) {
++                kit_wait_left = st->wait - 1;
++                break;
++            }
++        } else {
++            amiga_send_input_event(st->event, st->state);
++        }
++    }
++    if (kit_qpos == kit_qn)
++        kit_qpos = kit_qn = 0;
++}
++
++static unsigned long kit_hex(const char *s, int *ok)
++{
++    char *end;
++    if (s[0] == '$')
++        s++;
++    unsigned long v = strtoul(s, &end, 16);
++    *ok = end != s && *end == 0;
++    return v;
++}
++
++static int kit_io_area(unsigned long a)
++{
++    return (a >= 0xD80000 && a <= 0xDFFFFF) || (a >= 0xBF0000 && a <= 0xBFFFFF);
++}
++
++static void kit_cmd(char *line)
++{
++    char *argv[4] = { 0 };
++    int argc = 0, ok;
++    char *rest = NULL;
++    static char restbuf[sizeof(kit_in)];
++    char *sp = strchr(line, ' ');
++
++    g_string_truncate(kit_out, 0);
++    if (sp) {                       /* everything after the command word, unsplit (keys, shot) */
++        while (*sp == ' ')
++            sp++;
++        g_strlcpy(restbuf, sp, sizeof(restbuf));
++        if (restbuf[0])
++            rest = restbuf;
++    }
++    for (char *p = line; *p && argc < 4;) {
++        while (*p == ' ')
++            p++;
++        if (!*p)
++            break;
++        argv[argc++] = p;
++        while (*p && *p != ' ')
++            p++;
++        if (*p && argc < 4)
++            *p++ = 0;
++    }
++    if (argc == 0) {
++        g_string_append(kit_out, "err empty\n");
++    } else if (!strcmp(argv[0], "status")) {
++        g_string_append_printf(kit_out, "ok\nframe %d\npaused %d\nqueue %d\nshot %d\n",
++                               g_fs_uae_frame, kit_paused, kit_qn - kit_qpos, g_kit_shot_req);
++    } else if (!strcmp(argv[0], "regs")) {
++        uint32_t r[20];
++        static const char *names[20] = { "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
++            "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "pc", "sr", "usp", "isp" };
++        amiga_kit_regs(r);
++        g_string_append(kit_out, "ok\n");
++        for (int i = 0; i < 20; i++)
++            g_string_append_printf(kit_out, "%s %08x\n", names[i], r[i]);
++    } else if (!strcmp(argv[0], "peek") && argc >= 3) {
++        unsigned long a = kit_hex(argv[1], &ok);
++        long n = strtol(argv[2], NULL, 0);
++        if (!ok || n <= 0 || n > 65536) {
++            g_string_append(kit_out, "err peek ADDR(hex) LEN(1-65536)\n");
++        } else {
++            g_string_append(kit_out, "ok\n");
++            for (long i = 0; i < n; i++) {
++                unsigned long x = (a + i) & 0xFFFFFF;
++                int v = kit_io_area(x) ? -1 : amiga_kit_peek(x);
++                if (v < 0)
++                    g_string_append(kit_out, "--");
++                else
++                    g_string_append_printf(kit_out, "%02x", v);
++                if ((i & 31) == 31 || i == n - 1)
++                    g_string_append_c(kit_out, '\n');
++            }
++        }
++    } else if (!strcmp(argv[0], "poke") && argc >= 3) {
++        unsigned long a = kit_hex(argv[1], &ok);
++        const char *h = argv[2];
++        size_t len = strlen(h);
++        if (!ok || len == 0 || (len & 1)) {
++            g_string_append(kit_out, "err poke ADDR(hex) HEXBYTES\n");
++        } else {
++            int bad = 0;
++            for (size_t i = 0; i < len / 2; i++) {
++                char b[3] = { h[2 * i], h[2 * i + 1], 0 };
++                unsigned long x = (a + i) & 0xFFFFFF;
++                if (kit_io_area(x) || amiga_kit_poke(x, (int)strtoul(b, NULL, 16)) < 0)
++                    bad = 1;
++            }
++            g_string_append(kit_out, bad ? "err some bytes are not RAM\n" : "ok\n");
++        }
++    } else if (!strcmp(argv[0], "keys") && rest) {
++        const char *e = kit_parse(rest);
++        if (e)
++            g_string_append_printf(kit_out, "err %s\n", e);
++        else
++            g_string_append_printf(kit_out, "ok\nqueue %d\n", kit_qn - kit_qpos);
++    } else if (!strcmp(argv[0], "shot") && rest) {
++        if (g_kit_shot_req) {
++            g_string_append(kit_out, "err a screenshot is still pending\n");
++        } else {
++            g_strlcpy(g_kit_shot_path, rest, sizeof(g_kit_shot_path));
++            g_kit_shot_req = 1;
++            g_string_append(kit_out, "ok\n");
++        }
++    } else if (!strcmp(argv[0], "pause")) {
++        kit_paused = 1;
++        kit_step_left = -1;
++        g_string_append(kit_out, "ok\n");
++    } else if (!strcmp(argv[0], "resume")) {
++        kit_paused = 0;
++        kit_step_left = -1;
++        g_string_append(kit_out, "ok\n");
++    } else if (!strcmp(argv[0], "step") && argc >= 2) {
++        int n = atoi(argv[1]);
++        kit_step_left = n > 0 ? n : 1;
++        kit_paused = 0;
++        g_string_append(kit_out, "ok\n");
++    } else if (!strcmp(argv[0], "reset")) {
++        amiga_reset(argc >= 2 && !strcmp(argv[1], "hard"));
++        g_string_append(kit_out, "ok\n");
++    } else if (!strcmp(argv[0], "quit")) {
++        kit_paused = 0;
++        fs_emu_quit();
++        g_string_append(kit_out, "ok\n");
++    } else {
++        g_string_append_printf(kit_out, "err unknown command %.40s\n", argv[0]);
++    }
++    g_string_append(kit_out, ".\n");
++    for (gsize done = 0; done < kit_out->len;) {
++        ssize_t w = write(kit_cli, kit_out->str + done, kit_out->len - done);
++        if (w > 0) {
++            done += w;
++        } else if (w < 0 && errno == EAGAIN) {
++            usleep(1000);
++        } else {
++            break;
++        }
++    }
++}
++
++static void kit_poll(void)
++{
++    if (kit_srv < 0)
++        return;
++    if (kit_cli < 0) {
++        kit_cli = accept(kit_srv, NULL, NULL);
++        if (kit_cli < 0)
++            return;
++        fcntl(kit_cli, F_SETFL, O_NONBLOCK);
++        kit_inn = 0;
++    }
++    for (;;) {
++        ssize_t r = read(kit_cli, kit_in + kit_inn, sizeof(kit_in) - 1 - kit_inn);
++        if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
++            close(kit_cli);
++            kit_cli = -1;
++            return;
++        }
++        if (r < 0)
++            return;
++        kit_inn += r;
++        kit_in[kit_inn] = 0;
++        char *nl;
++        while ((nl = strchr(kit_in, '\n'))) {
++            *nl = 0;
++            if (nl > kit_in && nl[-1] == '\r')
++                nl[-1] = 0;
++            kit_cmd(kit_in);
++            if (kit_cli < 0)
++                return;
++            kit_inn -= (int)(nl + 1 - kit_in);
++            memmove(kit_in, nl + 1, kit_inn + 1);
++        }
++        if (kit_inn >= (int)sizeof(kit_in) - 1)
++            kit_inn = 0;            /* a line too long: dropped */
++    }
++}
++
++static void kit_init(void)
++{
++    const char *keys = getenv("FSUAE_KEYS");
++    const char *mcp = getenv("FSUAE_MCP");
++
++    kit_out = g_string_new(NULL);
++    if (keys && keys[0]) {
++        gchar *text = NULL;
++        if (g_file_get_contents(keys, &text, NULL, NULL)) {
++            const char *e = kit_parse(text);
++            if (e)
++                fs_log("FSUAE_KEYS: %s\n", e);
++            g_free(text);
++        } else {
++            fs_log("FSUAE_KEYS: cannot read %s\n", keys);
++        }
++    }
++    if (mcp && mcp[0]) {
++        struct sockaddr_un sa;
++        memset(&sa, 0, sizeof(sa));
++        sa.sun_family = AF_UNIX;
++        g_strlcpy(sa.sun_path, mcp, sizeof(sa.sun_path));
++        unlink(mcp);
++        kit_srv = socket(AF_UNIX, SOCK_STREAM, 0);
++        if (kit_srv < 0 || bind(kit_srv, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
++            listen(kit_srv, 1) < 0) {
++            fs_log("FSUAE_MCP: cannot listen on %s\n", mcp);
++            kit_srv = -1;
++        } else {
++            fcntl(kit_srv, F_SETFL, O_NONBLOCK);
++            fs_log("FSUAE_MCP: listening on %s\n", mcp);
++        }
++    }
++}
++
++/* once per emulated frame, from event_handler */
++static void kit_frame(void)
++{
++    static int started;
++    if (!started) {
++        started = 1;
++        kit_init();
++    }
++    kit_poll();
++    if (kit_step_left > 0 && --kit_step_left == 0) {
++        kit_paused = 1;
++        kit_step_left = -1;
++    }
++    while (kit_paused && !fs_emu_is_quitting()) {
++        usleep(5000);
++        kit_poll();
++    }
++    kit_play();
++}

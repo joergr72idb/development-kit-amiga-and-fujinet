@@ -28,12 +28,13 @@ PROGRAM ?= $(K)/build/hello
 SHOT_MS ?= 30000
 FRAMES  ?= $(shell echo $$(( ($(SHOT_MS) * 50 + 500) / 1000 )))
 KEYS    ?=
+MCP_HIDDEN ?=
 MODEL   ?= A500
 KICKSTART ?=
 FONT    := $(K)/build/font-$(if $(KICKSTART),$(basename $(notdir $(KICKSTART))),aros).txt
 export MODEL KICKSTART FONT
 
-.PHONY: all run shot font check clean
+.PHONY: all run shot mcp font check clean
 all: build/hello
 
 build/hello: samples/hello.c $(FNSRC) $(FNHDR) | build
@@ -46,11 +47,14 @@ build:
 	mkdir -p $@
 
 run: all
-	tools/amirun.sh run '$(PROGRAM)'
+	KEYS='$(KEYS)' tools/amirun.sh run '$(PROGRAM)'
+
+# FS-UAE with the control socket for the MCP server (tools/amiga_mcp.py, .mcp.json); MCP_HIDDEN=1: no window
+mcp: all
+	KEYS='$(KEYS)' MCP_HIDDEN='$(MCP_HIDDEN)' tools/amirun.sh mcp '$(PROGRAM)'
 
 shot: all $(FONT)
-	@[ -z '$(KEYS)' ] || echo "note: KEYS is not supported by this kit yet - ignored"
-	tools/amirun.sh shot '$(PROGRAM)' $(FRAMES)
+	KEYS='$(KEYS)' tools/amirun.sh shot '$(PROGRAM)' $(FRAMES)
 
 # the font the text reader compares with: written by the Amiga itself (GfxBase->DefaultFont)
 # (not in git: the font belongs to the ROM - AROS's, or your Kickstart's)

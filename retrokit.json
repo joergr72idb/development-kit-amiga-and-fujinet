@@ -4,52 +4,109 @@
   "machine": "amiga",
   "name": "Commodore Amiga",
   "cpu": "68000",
-  "screen": { "columns": 77, "rows": 29, "other_modes": ["the AmigaDOS console window of the boot shell (8x8 font)"] },
+  "screen": {
+    "columns": 77,
+    "rows": 29,
+    "other_modes": [
+      "the AmigaDOS console window of the boot shell (8x8 font)"
+    ]
+  },
   "languages": [
-    { "id": "c", "tool": "vbcc (vc +aos68k) with NDK 3.2 headers, vasm, vlink" }
+    {
+      "id": "c",
+      "tool": "vbcc (vc +aos68k) with NDK 3.2 headers, vasm, vlink"
+    }
   ],
   "network": {
     "hardware": "fujinet",
     "emulated_by": "FujiNet-PC (RS232 build) on the Amiga's serial port: FujiBus, a pty pair (tools/ptybridge.py)",
-    "library": { "include": "lib/fujinet (fujinet-network.h: fujinet-lib's network calls; fujibus.c: FujiBus over serial.device, or Paula directly when there is none)", "optional": null }
+    "library": {
+      "include": "lib/fujinet (fujinet-network.h: fujinet-lib's network calls; fujibus.c: FujiBus over serial.device, or Paula directly when there is none)",
+      "optional": null
+    }
   },
   "emulator": "FS-UAE 3.1.66 (built by the kit, patched for make shot) with AROS's Kickstart replacement",
   "roms": [
-    { "file": "KICKSTART=/path/to/kick.rom", "required": false, "fallback": "AROS Kickstart replacement (free, comes with FS-UAE)" }
+    {
+      "file": "KICKSTART=/path/to/kick.rom",
+      "required": false,
+      "fallback": "AROS Kickstart replacement (free, comes with FS-UAE)"
+    }
   ],
   "setup": {
     "linux": "tools/setup-linux.sh",
     "macos": null,
-    "parts": ["vbcc", "ndk", "fs-uae", "fujinet-pc"],
+    "parts": [
+      "vbcc",
+      "ndk",
+      "fs-uae",
+      "fujinet-pc"
+    ],
     "system_tools": []
   },
   "program": {
-    "formats": ["amigaos executable (hunk)"],
-    "give_as": { "variable": "PROGRAM", "value": "{file}",
-                 "kit_does": "copies it to drive DH0: (build/dh0, a folder on the PC) and starts it from S/Startup-Sequence",
-                 "name_rule": "AmigaDOS: any name up to 30 characters, no spaces" }
+    "formats": [
+      "amigaos executable (hunk)"
+    ],
+    "give_as": {
+      "variable": "PROGRAM",
+      "value": "{file}",
+      "kit_does": "copies it to drive DH0: (build/dh0, a folder on the PC) and starts it from S/Startup-Sequence",
+      "name_rule": "AmigaDOS: any name up to 30 characters, no spaces"
+    }
   },
   "commands": {
     "check": "make check",
     "build": "make",
-    "run":   "make run PROGRAM={file}",
-    "shot":  "make shot PROGRAM={file} SHOT_MS={ms} KEYS={keys}",
-    "mcp":   null,
-    "stop":  null
+    "run": "make run PROGRAM={file}",
+    "shot": "make shot PROGRAM={file} SHOT_MS={ms} KEYS={keys}",
+    "mcp": "make mcp PROGRAM={file}",
+    "stop": null
   },
   "shot": {
-    "outputs": ["build/shot.png", "build/shot.txt"],
-    "shot_ms": { "variable": "SHOT_MS", "becomes": "FRAMES = ms * 50 / 1000 (emulated frames, PAL)" },
+    "outputs": [
+      "build/shot.png",
+      "build/shot.txt"
+    ],
+    "shot_ms": {
+      "variable": "SHOT_MS",
+      "becomes": "FRAMES = ms * 50 / 1000 (emulated frames, PAL)"
+    },
     "fps": 50,
     "frames_mean": "emulated frames from power-on; AROS boots and starts the program in about 10 s (500 frames)",
-    "keys": [],
-    "keys_note": "KEYS is not supported yet (ignored with a note)",
+    "keys": [
+      "wait Nms",
+      "wait N (frames)",
+      "type TEXT",
+      "key NAME [N] (CTRL+ SHIFT+ ALT+ AMIGA+ RAMIGA+)",
+      "joy DIR [N]",
+      "joy1 DIR [N]"
+    ],
+    "keys_note": "played from power-on, frame by frame inside FS-UAE (tools/amikeys.py -> patches/fs-uae-kit.patch); US keyboard, as AROS's",
     "needs": [],
-    "after": null
+    "after": null,
+    "key_core": {
+      "wait": "wait Nms",
+      "bare_wait": "frames",
+      "joy": "joystick in port 2 (the game port); joy1 = port 1 (the mouse port)"
+    }
   },
-  "mcp": null,
+  "mcp": {
+    "name": "amiga",
+    "transport": "stdio",
+    "command": "python3 tools/amiga_mcp.py",
+    "started_by": "make mcp"
+  },
   "ports": {
-    "WEB_PORT":  { "default": 8016, "proto": "tcp", "what": "FujiNet-PC web interface" },
-    "TEST_PORT": { "default": 6816, "proto": "tcp", "what": "the kit's test web server (www/)" }
+    "WEB_PORT": {
+      "default": 8016,
+      "proto": "tcp",
+      "what": "FujiNet-PC web interface"
+    },
+    "TEST_PORT": {
+      "default": 6816,
+      "proto": "tcp",
+      "what": "the kit's test web server (www/)"
+    }
   }
 }

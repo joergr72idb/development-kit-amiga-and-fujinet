@@ -12,13 +12,18 @@
   in UAE every SERDATR read takes the byte. Timeouts in hw mode count frames from VPOSR/VHPOSR.
 - AROS writes its boot log to the serial port (it ends up at FujiNet-PC, which ignores it).
 - FS-UAE: built from the 3.1.66 release tarball (the git tag needs libtool), `--without-libmpeg2
-  --disable-caps --disable-qemu-*`; `patches/fs-uae-shot.patch` = FSUAE_SHOT/FSUAE_SHOT_FRAMES.
+  --disable-caps --disable-qemu-*`; `patches/fs-uae-kit.patch` = FSUAE_SHOT/FSUAE_SHOT_FRAMES.
   Headless with SDL_VIDEODRIVER=offscreen. Its settings stay in build/fs-uae (base_dir), never in
   the user's home.
 - vbcc: `vc` hands -D options through a shell again - string defines lose their quotes. Use a
   generated header.
 - Text reader: `tools/amitext.py` + `build/font-<rom>.txt` (written by `make font` = tools/fontdump.c on
   the Amiga; not in git, it belongs to the ROM). FS-UAE frames: hires 1:1 across, lines doubled -> 8x16 cells.
+- KEYS: tools/amikeys.py -> "ev NAME STATE" / "wait N" steps (FSUAE_KEYS file), played per frame by
+  kitctl.c (in patches/fs-uae-kit.patch, included by main.c, called from event_handler). Event names
+  = inputevents.def. MCP: tools/amiga_mcp.py <-> FSUAE_MCP socket build/mcp/amiga.sock (status regs
+  peek poke keys shot pause resume step reset quit); libamiga.cpp has amiga_kit_peek/poke/regs.
+  To change the patch: edit src/fs-uae-3.1.66, rebuild, diff against a fresh tarball.
 - Never sudo. Never download or commit Kickstart ROMs: the user brings one (`KICKSTART=`), AROS is
   the fallback.
 - The reference library (`../reference`) was not on this computer when the kit was made; the serial

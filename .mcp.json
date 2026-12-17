@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "amiga": {
+      "type": "stdio",
+      "command": "python3",
+      "args": ["tools/amiga_mcp.py"]
+    }
+  }
+}
