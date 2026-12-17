@@ -1,0 +1,29 @@
+# CLAUDE.md - development-kit-amiga-and-fujinet
+
+- The 9th kit (2026-12-17), same targets as the others: `make`, `make run`, `make shot` (png + txt),
+  `make check`, `PROGRAM=`, `SHOT_MS=`, `retrokit.json` (format 0.1). Machine name `amiga`.
+- Network = FujiNet on the serial port, like fujinet-st and fujinet-ql: FujiBus to FujiNet-PC built
+  as RS232 (`tools/fujinet-pc.sh`, same firmware revision 488e9f329), through `tools/ptybridge.py`.
+  The user's goal is a real RS232 FujiNet on a real Amiga later. No slipbridge, no TCP stack on the
+  Amiga.
+- `lib/fujinet/fujibus.c`: fujinet-st's packet code, transport = serial.device, or Paula directly
+  when OpenDevice fails (AROS ROM has no serial.device). In hw mode fb_call runs under Disable():
+  AROS's ROM polls SERDATR from an interrupt (address fe5444, found with FS-UAE's SERIALDEBUG), and
+  in UAE every SERDATR read takes the byte. Timeouts in hw mode count frames from VPOSR/VHPOSR.
+- AROS writes its boot log to the serial port (it ends up at FujiNet-PC, which ignores it).
+- FS-UAE: built from the 3.1.66 release tarball (the git tag needs libtool), `--without-libmpeg2
+  --disable-caps --disable-qemu-*`; `patches/fs-uae-shot.patch` = FSUAE_SHOT/FSUAE_SHOT_FRAMES.
+  Headless with SDL_VIDEODRIVER=offscreen. Its settings stay in build/fs-uae (base_dir), never in
+  the user's home.
+- vbcc: `vc` hands -D options through a shell again - string defines lose their quotes. Use a
+  generated header.
+- Text reader: `tools/amitext.py` + `build/font-<rom>.txt` (written by `make font` = tools/fontdump.c on
+  the Amiga; not in git, it belongs to the ROM). FS-UAE frames: hires 1:1 across, lines doubled -> 8x16 cells.
+- Never sudo. Never download or commit Kickstart ROMs: the user brings one (`KICKSTART=`), AROS is
+  the fallback.
+- The reference library (`../reference`) was not on this computer when the kit was made; the serial
+  facts come from the NDK's Autodocs (serial.doc), hardware/custom.h and FS-UAE's source.
+- The GitHub repo stays private (user's decision 2026-12-17); collaborator JuergenLeber.
+  lib/fujinet, ptybridge.py, fujinet-pc.sh are GPL-3.0 (from the private fujinet-st/ql/cpc).
+- English everywhere. Commits as joergr72idb with the GitHub noreply address, ending with the
+  Co-Authored-By line. Push only when asked.

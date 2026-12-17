@@ -1,0 +1,77 @@
+# Amiga development kit: vbcc + NDK 3.2, FS-UAE with AROS's free Kickstart replacement, FujiNet
+# over the serial port (FujiBus to FujiNet-PC, RS232 build). Setup: tools/setup-linux.sh
+#
+#   make                        build/hello (samples/hello.c: text, then an HTTP GET through FujiNet)
+#   make run                    FS-UAE in a window with FujiNet-PC on the serial port
+#   make shot                   the same without a window: build/shot.png + build/shot.txt
+#   make check                  is the kit ready?
+#   make font                   the text reader's font, written by the Amiga itself (once per ROM;
+#                               make shot does it when it is missing)
+#
+#   PROGRAM=/path/to/program    another Amiga program for run and shot (absolute path); it is copied
+#                               to drive DH0: and started from S/Startup-Sequence
+#   SHOT_MS=30000               when make shot takes its picture (AROS boots in about 10 s)
+#   MODEL=A500                  FS-UAE's amiga_model (A500, A500+, A600, A1200, ...)
+#   KICKSTART=/path/kick.rom    your own Kickstart ROM instead of AROS (it then has serial.device)
+
+K       := $(abspath .)
+VBCC    := $(K)/opt/vbcc
+NDK     := $(K)/opt/ndk/Include_H
+export VBCC
+export PATH := $(VBCC)/bin:$(PATH)
+CC      := $(VBCC)/bin/vc
+CFLAGS  := +aos68k -c99 -O1 -I$(NDK) -I$(K)/lib/fujinet
+FNSRC   := lib/fujinet/fujibus.c lib/fujinet/fujinet-network.c
+FNHDR   := lib/fujinet/fujibus.h lib/fujinet/fujinet-network.h
+
+PROGRAM ?= $(K)/build/hello
+SHOT_MS ?= 30000
+FRAMES  ?= $(shell echo $$(( ($(SHOT_MS) * 50 + 500) / 1000 )))
+KEYS    ?=
+MODEL   ?= A500
+KICKSTART ?=
+FONT    := $(K)/build/font-$(if $(KICKSTART),$(basename $(notdir $(KICKSTART))),aros).txt
+export MODEL KICKSTART FONT
+
+.PHONY: all run shot font check clean
+all: build/hello
+
+build/hello: samples/hello.c $(FNSRC) $(FNHDR) | build
+	$(CC) $(CFLAGS) -o $@ samples/hello.c $(FNSRC) -lamiga
+
+build/fontdump: tools/fontdump.c | build
+	$(CC) $(CFLAGS) -o $@ tools/fontdump.c
+
+build:
+	mkdir -p $@
+
+run: all
+	tools/amirun.sh run '$(PROGRAM)'
+
+shot: all $(FONT)
+	@[ -z '$(KEYS)' ] || echo "note: KEYS is not supported by this kit yet - ignored"
+	tools/amirun.sh shot '$(PROGRAM)' $(FRAMES)
+
+# the font the text reader compares with: written by the Amiga itself (GfxBase->DefaultFont)
+# (not in git: the font belongs to the ROM - AROS's, or your Kickstart's)
+font: build/fontdump
+	rm -f '$(FONT)'
+	$(MAKE) '$(FONT)'
+
+$(FONT): | build/fontdump
+	NOTEXT=1 ARGS=DH0:font.txt tools/amirun.sh shot build/fontdump 1200 > /dev/null
+	cp build/dh0/font.txt '$@'
+	@echo "$(notdir $@): $$(head -1 '$@')"
+
+check:
+	@ok=1; \
+	need() { if [ -e "$$1" ]; then printf 'ok        %s\n' "$$2"; else printf 'MISSING   %s - %s\n' "$$2" "$$3"; ok=0; fi; }; \
+	need '$(VBCC)/bin/vc' 'vbcc (vc, vbccm68k, vasm, vlink)' 'tools/setup-linux.sh vbcc'; \
+	need '$(NDK)/exec/types.h' 'NDK 3.2 headers' 'tools/setup-linux.sh ndk'; \
+	need '$(K)/opt/fs-uae/bin/fs-uae' 'FS-UAE (with the make shot patch, AROS ROM)' 'tools/setup-linux.sh fs-uae'; \
+	need '$(K)/build/fujinet-pc/fujinet' 'FujiNet-PC (RS232)' 'tools/setup-linux.sh fujinet-pc'; \
+	if python3 -c 'import PIL' 2>/dev/null; then echo 'ok        python3 + PIL'; else echo 'MISSING   python3 + PIL - sudo apt install python3-pil'; ok=0; fi; \
+	if [ $$ok = 1 ]; then echo "the kit is ready"; else echo "the kit is NOT ready: see MISSING above"; exit 1; fi
+
+clean:
+	rm -rf build/hello build/fontdump build/dh0 build/shot.png build/shot.txt

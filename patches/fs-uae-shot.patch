@@ -1,0 +1,28 @@
+# FS-UAE 3.1.66: FSUAE_SHOT=file.png FSUAE_SHOT_FRAMES=N saves emulated frame N and quits (make shot).
+--- a/libfsemu/src/emu/render.c	2026-12-17 10:21:36.876720814 +0100
++++ b/libfsemu/src/emu/render.c	2026-12-17 10:21:36.876720814 +0100
+@@ -482,6 +482,24 @@
+         g_crop.h = height;
+     }
+ 
++    // Amiga development kit: FSUAE_SHOT=file.png FSUAE_SHOT_FRAMES=N saves emulated frame N (the
++    // whole frame, borders included) and quits - a headless run for make shot (SDL offscreen).
++    {
++        static int shot_frame = -2;
++        static const char *shot_path = NULL;
++        if (shot_frame == -2) {
++            const char *n = getenv("FSUAE_SHOT_FRAMES");
++            shot_path = getenv("FSUAE_SHOT");
++            shot_frame = (n && shot_path && shot_path[0]) ? atoi(n) : -1;
++        }
++        if (shot_frame >= 0 && buffer->seq >= shot_frame) {
++            save_screenshot(shot_path, 0, 0, width, height, 1, frame,
++                    width, height, bpp);
++            shot_frame = -1;
++            fs_emu_quit();
++        }
++    }
++
+     // g_fs_emu_screenshot is set to 1 when screenshot command is executed
+     // (keyboard shortcut), but screenshot is saved here, as soon as possible.
+ 

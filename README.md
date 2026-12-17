@@ -1,0 +1,149 @@
+# development-kit-amiga-and-fujinet
+
+A development kit for the Commodore Amiga with FujiNet: C compiler, emulator, FujiNet on the
+serial port, and a headless `make shot` - the same targets as the other eight kits, so the Retro
+Workbench builds and tests Amiga programs together with them.
+
+| Part | What |
+|---|---|
+| Compiler | vbcc (`vc +aos68k`) with vasm and vlink, NDK 3.2 headers (Hyperion, from Aminet) |
+| Emulator | FS-UAE 3.1.66, built by the kit, with a small patch for `make shot` |
+| Kickstart | AROS's free Kickstart replacement (comes with FS-UAE); your own with `KICKSTART=` |
+| Network | **FujiNet on the serial port**: FujiBus (SLIP-framed packets) to fujinet-firmware's RS232 build. In the emulator that is FujiNet-PC on a virtual serial cable; on a real Amiga it will be an RS232 FujiNet |
+| Library | `lib/fujinet`: fujinet-lib's network calls (`network_open`, `network_read_nb`, ...) on FujiBus |
+
+```
+ FS-UAE (Amiga + AROS ROM)          tools/ptybridge.py              FujiNet-PC (RS232)
+ program + lib/fujinet  -> serial port = build/pty/amiga  ====  build/pty/fujinet  ->  N: TCP/HTTP -> internet
+                                       (logs every byte: build/logs/line.log)        (web UI :8016)
+```
+
+## Setup (Linux, Debian 13 tested)
+
+```sh
+tools/setup-linux.sh        # vbcc, NDK 3.2, FS-UAE (about 5 minutes), FujiNet-PC
+make check                  # "the kit is ready"
+```
+
+The script never runs sudo. If system packages are missing, it prints the `sudo apt install ...`
+line and stops. FujiNet-PC (RS232) is copied from `../fujinet-ql` or `../fujinet-st` when one of them
+has the same firmware revision; otherwise it is built (about 15 minutes).
+
+## Use
+
+```sh
+make                        # build/hello from samples/hello.c
+make run                    # FS-UAE in a window: AROS boots and starts the program
+make shot                   # no window: build/shot.png and build/shot.txt (the screen as text)
+make shot PROGRAM=/abs/path/to/program SHOT_MS=30000
+make run MODEL=A1200        # another Amiga model (FS-UAE's amiga_model)
+make run KICKSTART=/path/to/kick.rom    # your own Kickstart ROM (never put it in the kit)
+```
+
+`samples/hello.c` prints a greeting, then fetches `http://127.0.0.1:6816/hello.txt` through
+FujiNet (the kit's test web server, `www/`):
+
+```
+Hello from vbcc on the Amiga!
+exec.library version 51
+HTTP GET: 31 bytes
+Hello, Amiga - from FujiNet-PC
+```
+
+`PROGRAM=` is copied to drive `DH0:` (the folder `build/dh0` on the PC) and started from
+`S/Startup-Sequence`. Its output stays in the boot shell window. AROS boots in about 10 s, so a shot
+needs about 20-30 s (`SHOT_MS`).
+
+## Your own programs
+
+Compile them with the kit's vbcc and link `lib/fujinet`:
+
+```make
+DEV   := ../development-kit-amiga-and-fujinet
+export VBCC := $(DEV)/opt/vbcc
+$(VBCC)/bin/vc +aos68k -c99 -O1 -I$(DEV)/opt/ndk/Include_H -I$(DEV)/lib/fujinet \
+    -o build/prog prog.c $(DEV)/lib/fujinet/fujibus.c $(DEV)/lib/fujinet/fujinet-network.c -lamiga
+```
+
+Call `network_init()` first and `network_shutdown()` at the end (an `atexit` is fine), then use the
+calls as in fujinet-lib. Retro Weather's `amiga/` folder is a complete example.
+
+`vc` passes `-D` options through a shell again, which removes quotes. To compile in a string,
+write it into a header instead.
+
+## How FujiBus reaches the serial port
+
+`lib/fujinet/fujibus.c` is fujinet-st's FujiBus code (from fujinet-ql and fujinet-cpc) with two ways
+to the serial port:
+
+- **serial.device**, the Amiga's normal way. It is in every Kickstart ROM: 19200 baud, 8N1, no
+  XON/XOFF (the packets are binary), a 4 KB receive buffer.
+- **Paula directly**, when there is no serial.device. AROS's free Kickstart replacement has none:
+  it writes its boot log to the serial port instead (FujiNet-PC ignores those bytes). The code uses
+  `SERPER`, `SERDAT` and `SERDATR` and runs each request with interrupts off (`Disable()`), because
+  AROS's ROM also polls the serial port from an interrupt. The timeouts then count frames from the
+  beam position.
+
+So the same program works with AROS in the emulator and with a real Kickstart on a real Amiga.
+
+## make shot
+
+FS-UAE runs with SDL's offscreen driver. The patch `patches/fs-uae-shot.patch` saves emulated
+frame N (`FSUAE_SHOT`, `FSUAE_SHOT_FRAMES`) and quits. `tools/amitext.py` reads the text from the
+picture by comparing every 8x8 cell with the system font. The Amiga itself writes that font
+(`make font` runs `tools/fontdump.c`, which reads `GfxBase->DefaultFont`) to `build/font-aros.txt`,
+or `build/font-<rom name>.txt` with `KICKSTART=`. `make shot` does this once by itself when the file is
+missing. The font belongs to the ROM, so it is not in git.
+
+Not yet: `KEYS` (key scripts) and an MCP server.
+
+## Files
+
+| Path | What |
+|---|---|
+| `tools/setup-linux.sh` | the setup (parts: vbcc ndk fs-uae fujinet-pc) |
+| `tools/amirun.sh` | `make run` / `make shot`: drive DH0:, ptybridge, FujiNet-PC, test web server, FS-UAE |
+| `tools/ptybridge.py`, `tools/fujinet-pc.sh` | virtual serial cable and FujiNet-PC (from fujinet-st) |
+| `tools/amitext.py`, `tools/fontdump.c` | the text reader, and the Amiga program that writes its font |
+| `lib/fujinet/` | FujiBus and fujinet-lib's network calls for the Amiga |
+| `patches/fs-uae-shot.patch` | FS-UAE: one frame to PNG, then quit |
+| `samples/hello.c`, `www/` | the sample and the test web page |
+| `retrokit.json` | the kit described for the Retro Workbench |
+
+Ports: FujiNet-PC web interface 8016 (`WEB_PORT`), test web server 6816 (`TEST_PORT`).
+
+## Licences
+
+The kit's own files are MIT (LICENSE), except:
+- `lib/fujinet/`, `tools/ptybridge.py` and `tools/fujinet-pc.sh`: GPL-3.0 (LICENSE-GPL-3.0), like the repositories
+  they come from (fujinet-st, fujinet-ql, fujinet-cpc) and like fujinet-lib and fujinet-firmware.
+  A program linked with `lib/fujinet` falls under the GPL-3.0 when it is passed on.
+- `patches/fs-uae-shot.patch`: a change to FS-UAE, GPL-2.0 like FS-UAE.
+
+The setup downloads the following; the kit does not contain them:
+- vbcc: free for non-commercial use, see its documentation.
+- NDK 3.2: Hyperion Entertainment.
+- FS-UAE: GPL-2.0.
+- AROS ROM: AROS Public License.
+- fujinet-firmware: GPL-3.0.
+
+No Kickstart ROM is downloaded or included.
+
+## A big thank you
+
+This kit stands on the work of many people who gave their projects to everyone:
+
+| Project | People | What it does here |
+|---|---|---|
+| [vbcc](http://www.compilers.de/vbcc.html), [vasm, vlink](http://sun.hasenbraten.de/) | Volker Barthelmann, Frank Wille | the C compiler, assembler and linker |
+| [NDK 3.2](https://aminet.net/package/dev/misc/NDK3.2) | Hyperion Entertainment and the AmigaOS 3.2 team | the OS headers and Autodocs |
+| [Aminet](https://aminet.net/) | its maintainers, since 1992 | where the NDK comes from |
+| [FS-UAE](https://fs-uae.net/) | Frode Solheim | the emulator |
+| [WinUAE](https://www.winuae.net/) and UAE | Toni Wilen, Bernd Schmidt and all UAE authors | the emulation core inside FS-UAE |
+| [AROS](https://aros.sourceforge.io/) | the AROS Development Team | the free Kickstart replacement that boots without a ROM |
+| [FujiNet](https://fujinet.online/): fujinet-firmware, FujiNet-PC, fujinet-lib | Thomas Cherryhomes and the FujiNet community | the network device and the network calls this kit copies |
+| [SDL](https://www.libsdl.org/), [GLib](https://gitlab.gnome.org/GNOME/glib), [OpenAL Soft](https://openal-soft.org/), [libpng](http://www.libpng.org/) | their authors | what FS-UAE is built on |
+| [Python](https://www.python.org/), [Pillow](https://python-pillow.org/), [7-Zip](https://www.7-zip.org/) | their authors | serial cable, text reader, unpacking the NDK |
+| [Debian](https://www.debian.org/) | the Debian project | the system it is built and tested on |
+
+And Commodore, Jay Miner and the Amiga team, for the machine itself.
