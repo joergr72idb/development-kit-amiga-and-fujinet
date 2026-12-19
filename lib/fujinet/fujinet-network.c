@@ -8,7 +8,7 @@
  *   network_write  -> WRITE  (0x57) how many (16 bit) + the bytes (at most 512 per request)
  *   network_close  -> CLOSE  (0x43)
  *
- * From fujinet-st's st/fujinet-network.c, unchanged but for the comments.
+ * The same code as the author's fujinet-network layer for other machines, but for the comments.
  */
 #include <string.h>
 #include "fujibus.h"

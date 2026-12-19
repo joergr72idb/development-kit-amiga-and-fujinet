@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * FujiBus on the Amiga (see fujibus.h). vbcc + NDK 3.2, AmigaOS (or AROS) calls.
  *
- * The packet code is fujinet-st's st/fujibus.c unchanged (from fujinet-ql's ql/fujibus.c and
- * fujinet-cpc's cpc/fujibus.c); only the line differs: serial.device instead of TOS's BIOS.
+ * The packet code is the same as in the author's FujiBus code for other machines; only the line
+ * differs: serial.device (or Paula) instead of the other machines' serial ports.
  *
  * Two ways to the line:
  *   serial.device  (Kickstart's, in ROM): it fills its own buffer (io_RBufLen, set to 4 KB: a

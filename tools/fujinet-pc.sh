@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # FujiNet-PC for the Amiga: fujinet-firmware (unmodified) built as RS232 - the build a FujiNet on a
 # serial port runs. The Amiga talks FujiBus (SLIP-framed packets) to it over its serial port; in the
-# emulator that is a pty pair (tools/ptybridge.py). The same steps as fujinet-st's and fujinet-ql's
-# tools/fujinet-pc.sh.
+# emulator that is a pty pair (tools/ptybridge.py). The same steps as for the author's other
+# serial-port FujiNet work.
 #
 #   tools/fujinet-pc.sh build            build it at $FUJINET_REV (~15 min) - or copy the same build
-#                                        from ../fujinet-ql or ../fujinet-st if one is there
+#                                        from a sibling ../fujinet-*/build if one is there
 #   tools/fujinet-pc.sh run DEV [BAUD]   start it on serial device DEV (default 19200 baud),
 #                                        web interface on 127.0.0.1:$WEB_PORT
 #
@@ -14,14 +14,14 @@
 set -e
 K="$(cd "$(dirname "$0")/.." && pwd)"
 B="$K/build"
-FUJINET_REV=${FUJINET_REV:-488e9f329}      # the revision fujinet-cpc, fujinet-ql and fujinet-st tested
+FUJINET_REV=${FUJINET_REV:-488e9f329}      # the tested firmware revision
 WEB_PORT=${WEB_PORT:-8016}
 
 case "$1" in
 build)
     mkdir -p "$B/logs"
     if [ ! -d "$B/fujinet-pc" ]; then
-        for other in "$K/../fujinet-ql/build" "$K/../fujinet-st/build"; do
+        for other in "$K"/../fujinet-*/build; do
             src="$other/src/fujinet-firmware"
             if [ -x "$other/fujinet-pc/fujinet" ] && [ -d "$src" ] &&
                [ "$(git -C "$src" rev-parse --short=9 HEAD)" = "$FUJINET_REV" ]; then

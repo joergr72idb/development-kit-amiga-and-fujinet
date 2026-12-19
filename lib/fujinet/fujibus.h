@@ -11,7 +11,7 @@
  * payload, or NAK (0x15). The 68000 is big-endian: parameters are put together byte by byte, so
  * the little-endian wire format comes out right without any swapping.
  *
- * The packet code is fujinet-st's st/fujibus.c (from fujinet-ql and fujinet-cpc); the line is the
+ * The packet code is the same as in the author's FujiBus code for other machines; the line is the
  * Amiga's: serial.device (unit 0), 19200 baud, 8N1, no XON/XOFF (the packets are binary), a 4 KB
  * receive buffer; timeouts counted with dos.library's DateStamp (50 ticks a second). Runs in user
  * mode like any AmigaOS program.

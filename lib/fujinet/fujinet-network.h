@@ -6,7 +6,7 @@
  * from the devicespec: "N:..." or "N1:..." is N1 (0x71), "N2:..." N2 (0x72) and so on.
  *
  * Call network_init() first and network_shutdown() before the program ends (serial.device closed).
- * From fujinet-st's st/fujinet-network.h.
+ * The same header as the author's fujinet-network layer for other machines.
  */
 #ifndef FUJINET_NETWORK_H
 #define FUJINET_NETWORK_H

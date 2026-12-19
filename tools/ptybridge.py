@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""(From fujinet-st.) A virtual serial cable between FS-UAE (the Amiga's serial port) and FujiNet-PC, with a log of both directions.
+"""A virtual serial cable between FS-UAE (the Amiga's serial port) and FujiNet-PC, with a log of both directions.
 
     python3 -I tools/ptybridge.py DIR [LOG]
 

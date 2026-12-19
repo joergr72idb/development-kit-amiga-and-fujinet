@@ -8,8 +8,8 @@
 #   ndk         Hyperion's NDK 3.2 (Aminet dev/misc/NDK3.2): the OS headers (exec/, devices/, ...)
 #   fs-uae      FS-UAE 3.1.66 built from its release tarball, with the kit's patch for make shot
 #               (patches/fs-uae-kit.patch). Comes with AROS's free Kickstart replacement.
-#   fujinet-pc  fujinet-firmware built as RS232 (tools/fujinet-pc.sh build): copied from
-#               ../fujinet-ql or ../fujinet-st when one has the same revision, else ~15 min
+#   fujinet-pc  fujinet-firmware built as RS232 (tools/fujinet-pc.sh build): copied from a
+#               sibling ../fujinet-*/build when one has the same revision, else ~15 min
 #
 # Never sudo from here: missing system packages are printed as an apt line, then the script stops.
 set -e

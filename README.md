@@ -1,8 +1,13 @@
 # development-kit-amiga-and-fujinet
 
+> **Made with AI:** most of this project was built together with Claude, Anthropic's AI assistant:
+> much of the code, the documentation and the texts. The idea, the testing and the decisions about
+> what goes in are mine. If you'd rather not spend your time on AI-assisted work, that's completely
+> fine - thanks for stopping by!
+
 A development kit for the Commodore Amiga with FujiNet: C compiler, emulator, FujiNet on the
-serial port, and a headless `make shot` - the same targets as the other eight kits, so the Retro
-Workbench builds and tests Amiga programs together with them.
+serial port, and a headless `make shot` - the same targets as the [other eight kits](https://github.com/joergr72idb#development-kits), so
+Amiga programs are built and tested the same way as on the other machines.
 
 | Part | What |
 |---|---|
@@ -26,8 +31,9 @@ make check                  # "the kit is ready"
 ```
 
 The script never runs sudo. If system packages are missing, it prints the `sudo apt install ...`
-line and stops. FujiNet-PC (RS232) is copied from `../fujinet-ql` or `../fujinet-st` when one of them
-has the same firmware revision; otherwise it is built (about 15 minutes).
+line and stops. FujiNet-PC (RS232) is built from
+[fujinet-firmware](https://github.com/FujiNetWIFI/fujinet-firmware) (about 15 minutes); an
+identical build in a sibling `../fujinet-*/build` folder is copied instead.
 
 ## Use
 
@@ -82,15 +88,16 @@ $(VBCC)/bin/vc +aos68k -c99 -O1 -I$(DEV)/opt/ndk/Include_H -I$(DEV)/lib/fujinet 
 ```
 
 Call `network_init()` first and `network_shutdown()` at the end (an `atexit` is fine), then use the
-calls as in fujinet-lib. Retro Weather's `amiga/` folder is a complete example.
+calls as in fujinet-lib. The Amiga client of [Quest of the Four](https://github.com/joergr72idb/quest-of-the-four)
+(`clients/amiga`) is a complete example.
 
 `vc` passes `-D` options through a shell again, which removes quotes. To compile in a string,
 write it into a header instead.
 
 ## How FujiBus reaches the serial port
 
-`lib/fujinet/fujibus.c` is fujinet-st's FujiBus code (from fujinet-ql and fujinet-cpc) with two ways
-to the serial port:
+`lib/fujinet/fujibus.c` is the FujiBus packet code from my FujiNet port work on other
+machines, with two ways to the serial port:
 
 - **serial.device**, the Amiga's normal way. It is in every Kickstart ROM: 19200 baud, 8N1, no
   XON/XOFF (the packets are binary), a 4 KB receive buffer.
@@ -157,12 +164,12 @@ byte away).
 |---|---|
 | `tools/setup-linux.sh` | the setup (parts: vbcc ndk fs-uae fujinet-pc) |
 | `tools/amirun.sh` | `make run` / `make shot`: drive DH0:, ptybridge, FujiNet-PC, test web server, FS-UAE |
-| `tools/ptybridge.py`, `tools/fujinet-pc.sh` | virtual serial cable and FujiNet-PC (from fujinet-st) |
+| `tools/ptybridge.py`, `tools/fujinet-pc.sh` | virtual serial cable and FujiNet-PC |
 | `tools/amitext.py`, `tools/fontdump.c` | the text reader, and the Amiga program that writes its font |
 | `lib/fujinet/` | FujiBus and fujinet-lib's network calls for the Amiga |
 | `patches/fs-uae-kit.patch` | FS-UAE: one frame to PNG (make shot), key scripts, the control socket |
 | `tools/mkadf.py` | bootable floppy images (ADF, OFS) for real Amigas |
-| `tools/amiga_mcp.py`, `.mcp.json`, `tools/m68kdis.py` | the MCP server, and its 68000 disassembler (from the QL kit) |
+| `tools/amiga_mcp.py`, `.mcp.json`, `tools/m68kdis.py` | the MCP server, and its 68000 disassembler (from the [QL kit](https://github.com/joergr72idb/development-kit-ql-and-fujinet)) |
 | `tools/amikeys.py` | key scripts to FS-UAE steps |
 | `samples/hello.c`, `www/` | the sample and the test web page |
 | `retrokit.json` | the kit described for the Retro Workbench |
@@ -172,8 +179,9 @@ Ports: FujiNet-PC web interface 8016 (`WEB_PORT`), test web server 6816 (`TEST_P
 ## Licences
 
 The kit's own files are MIT (LICENSE), except:
-- `lib/fujinet/`, `tools/ptybridge.py` and `tools/fujinet-pc.sh`: GPL-3.0 (LICENSE-GPL-3.0), like the repositories
-  they come from (fujinet-st, fujinet-ql, fujinet-cpc) and like fujinet-lib and fujinet-firmware.
+- `lib/fujinet/`, `tools/ptybridge.py` and `tools/fujinet-pc.sh`: GPL-3.0 (LICENSE-GPL-3.0), like the code they come
+  from and like [fujinet-lib](https://github.com/FujiNetWIFI/fujinet-lib) and
+  [fujinet-firmware](https://github.com/FujiNetWIFI/fujinet-firmware).
   A program linked with `lib/fujinet` falls under the GPL-3.0 when it is passed on.
 - `patches/fs-uae-kit.patch`: a change to FS-UAE, GPL-2.0 like FS-UAE.
 
@@ -186,21 +194,29 @@ The setup downloads the following; the kit does not contain them:
 
 No Kickstart ROM is downloaded or included.
 
-## A big thank you
+## A big thank you ❤️
 
-This kit stands on the work of many people who gave their projects to everyone:
+This kit is only a thin layer of glue. Everything that really matters here was made by other
+people, many of them in their free time and over decades, and then given away so that people like
+me can play, learn and teach with it. Thank you, all of you - this kit would not exist without you:
 
 | Project | People | What it does here |
 |---|---|---|
-| [vbcc](http://www.compilers.de/vbcc.html), [vasm, vlink](http://sun.hasenbraten.de/) | Volker Barthelmann, Frank Wille | the C compiler, assembler and linker |
-| [NDK 3.2](https://aminet.net/package/dev/misc/NDK3.2) | Hyperion Entertainment and the AmigaOS 3.2 team | the OS headers and Autodocs |
-| [Aminet](https://aminet.net/) | its maintainers, since 1992 | where the NDK comes from |
-| [FS-UAE](https://fs-uae.net/) | Frode Solheim | the emulator |
+| [vbcc](http://www.compilers.de/vbcc.html) | Volker Barthelmann, Frank Wille | the C compiler, with its Amiga target, startup code and C library |
+| [vasm](http://sun.hasenbraten.de/vasm/), [vlink](http://sun.hasenbraten.de/vlink/) | Frank Wille, Volker Barthelmann | the assembler and the linker |
+| [NDK 3.2](https://aminet.net/package/dev/misc/NDK3.2) | Hyperion Entertainment and the AmigaOS 3.2 team | the OS headers and Autodocs - the serial code was written from them |
+| [Aminet](https://aminet.net/) | its maintainers, since 1992 | where the NDK comes from, and the Amiga's memory |
+| [FS-UAE](https://fs-uae.net/) ([source](https://github.com/FrodeSolheim/fs-uae)) | Frode Solheim | the emulator that `make run`, `make shot` and `make mcp` drive |
 | [WinUAE](https://www.winuae.net/) and UAE | Toni Wilen, Bernd Schmidt and all UAE authors | the emulation core inside FS-UAE |
-| [AROS](https://aros.sourceforge.io/) | the AROS Development Team | the free Kickstart replacement that boots without a ROM |
-| [FujiNet](https://fujinet.online/): fujinet-firmware, FujiNet-PC, fujinet-lib | Thomas Cherryhomes and the FujiNet community | the network device and the network calls this kit copies |
+| [AROS](https://aros.sourceforge.io/) | the AROS Development Team | the free Kickstart replacement, so the kit boots without a ROM |
+| [FujiNet](https://fujinet.online/) | Thomas Cherryhomes and the whole FujiNet community | the network device that brings old machines online |
+| [fujinet-firmware](https://github.com/FujiNetWIFI/fujinet-firmware) | the FujiNet developers | FujiNet-PC, built as RS232, on the other end of the serial cable |
+| [fujinet-lib](https://github.com/FujiNetWIFI/fujinet-lib) | the FujiNet developers | the network calls that `lib/fujinet` offers on the Amiga |
 | [SDL](https://www.libsdl.org/), [GLib](https://gitlab.gnome.org/GNOME/glib), [OpenAL Soft](https://openal-soft.org/), [libpng](http://www.libpng.org/) | their authors | what FS-UAE is built on |
 | [Python](https://www.python.org/), [Pillow](https://python-pillow.org/), [7-Zip](https://www.7-zip.org/) | their authors | serial cable, text reader, unpacking the NDK |
 | [Debian](https://www.debian.org/) | the Debian project | the system it is built and tested on |
 
-And Commodore, Jay Miner and the Amiga team, for the machine itself.
+A special thank you to my friend Jürgen, co-author of the FujiNet port work that `lib/fujinet`
+comes from, for his help and his coaching.
+
+And to Commodore, Jay Miner and the Amiga team, for the machine itself - still a joy, 40 years on.
