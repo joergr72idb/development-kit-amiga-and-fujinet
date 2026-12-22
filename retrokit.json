@@ -69,6 +69,7 @@
     "mcp": "make mcp PROGRAM={file}",
     "stop": null,
     "disk": "make disk PROGRAM={file} IMAGE={image}",
+    "ports": "make ports",
     "new":   "make new DIR={dir} NAME={name}"
   },
   "template": { "core": "template/core", "machine": "template/platforms/amiga", "creates": "platforms/amiga",

@@ -48,6 +48,7 @@ make run FULLSCREEN=1       # full screen (Alt+Enter switches to the window and 
 make run WINDOW=1280x1024   # a bigger window
 make shot SHOT_MS=30000 KEYS='wait 20000ms; type echo hello\n'    # with a key script
 make mcp                    # FS-UAE for the MCP server (MCP_HIDDEN=1: no window)
+make ports                  # can make shot start? not while this kit's FS-UAE runs (run, mcp)
 ```
 
 `samples/hello.c` prints a greeting, then fetches `http://127.0.0.1:6816/hello.txt` through

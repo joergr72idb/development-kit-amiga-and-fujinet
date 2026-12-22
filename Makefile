@@ -5,6 +5,8 @@
 #   make run                    FS-UAE in a window with FujiNet-PC on the serial port
 #   make shot                   the same without a window: build/shot.png + build/shot.txt
 #   make check                  is the kit ready?
+#   make ports                  can make shot start? fails while this kit's FS-UAE runs (make run,
+#                               make mcp) or another program holds FujiNet-PC's web port
 #   make new DIR=../my-game   a new C project from template/: my-game/core/ (the program, shared by the
 #                     kits) + my-game/platforms/amiga/ (this machine's layer + Makefile); NAME=name for the
 #                     program (default: the folder's name). Another kit's make new adds its machine.
@@ -45,7 +47,7 @@ ADF     ?=
 WINDOW  ?=
 export MODEL KICKSTART FONT FULLSCREEN WINDOW ADF
 
-.PHONY: all run shot mcp font check clean disk new
+.PHONY: all run shot mcp ports font check clean disk new
 all: build/hello
 
 build/hello: samples/hello.c $(FNSRC) $(FNHDR) | build
@@ -56,6 +58,15 @@ build/fontdump: tools/fontdump.c | build
 
 build:
 	mkdir -p $@
+
+# make ports: make shot starts next to a running FS-UAE of this kit without an error, but both use
+# the serial cable build/pty/ (the shot's Amiga then finds no FujiNet): refused. The test web
+# server may be this kit's own (amirun.sh uses a running one again).
+ports:
+	@python3 -I tools/portcheck.py \
+	  --own '-m http.server $(or $(TEST_PORT),6816) --bind 127.0.0.1 --directory $(CURDIR)/www' \
+	  --refuse '^$(CURDIR)/opt/fs-uae/bin/fs-uae ' 'this kit'"'"'s FS-UAE (make run or make mcp: close it first)' \
+	  'tcp:$(or $(WEB_PORT),8016):FujiNet-PC web interface' 'tcp:$(or $(TEST_PORT),6816):test web server (www/)'
 
 run: all
 	KEYS='$(KEYS)' tools/amirun.sh run '$(PROGRAM)'
