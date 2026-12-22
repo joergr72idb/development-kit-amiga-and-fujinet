@@ -99,6 +99,29 @@ calls as in fujinet-lib. The Amiga client of [Quest of the Four](https://github.
 `vc` passes `-D` options through a shell again, which removes quotes. To compile in a string,
 write it into a header instead.
 
+## A new project: `make new`
+
+```sh
+make new DIR=../my-game              # NAME=mygame for the program (default: the folder's name)
+cd ../my-game/platforms/amiga && make run
+```
+
+writes a small C project that builds, runs and shoots at once:
+
+- `my-game/core/` - the program (`main.c`: says hello, counts keys until RETURN) and
+  `retro_platform.h`, the calls it may use: `rp_init`, `rp_clear`, `rp_print`, `rp_key`,
+  `rp_wait_key`, `rp_exit`. The rules for portable C on all the kits' compilers are in that file.
+- `my-game/platforms/amiga/` - this machine's layer (`platform.c`, `platform.h`) and a `Makefile` with
+  `make`, `make run`, `make shot`, `make disk`, `make clean` and `make program` (prints the program's path).
+
+`core/` is the same in every kit with `make new`. Run `make new DIR=../my-game` in another kit (e.g.
+`development-kit-atari-st-and-sting`) and `platforms/atari-st/` joins the project around the same core; files
+already in `core/` are kept. The project's Makefiles find the kit in `my-game/devkits/` or next to
+the project folder; from anywhere else: `make DEV=/path/to/this/kit`.
+
+The program is `build/NAME` and runs in the shell window it starts in; keys come in raw mode (the
+cursor keys as CSI sequences), and the console goes back to normal lines at the end.
+
 ## How FujiBus reaches the serial port
 
 `lib/fujinet/fujibus.c` is the FujiBus packet code from my FujiNet port work on other

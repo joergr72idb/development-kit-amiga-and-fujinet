@@ -5,6 +5,9 @@
 #   make run                    FS-UAE in a window with FujiNet-PC on the serial port
 #   make shot                   the same without a window: build/shot.png + build/shot.txt
 #   make check                  is the kit ready?
+#   make new DIR=../my-game   a new C project from template/: my-game/core/ (the program, shared by the
+#                     kits) + my-game/platforms/amiga/ (this machine's layer + Makefile); NAME=name for the
+#                     program (default: the folder's name). Another kit's make new adds its machine.
 #   make disk                   PROGRAM as a bootable floppy image (tools/mkadf.py, 880 KB OFS) that starts it:
 #                               IMAGE=path (default: beside the program, .adf); an .adf as PROGRAM is copied
 #   make font                   the text reader's font, written by the Amiga itself (once per ROM;
@@ -42,7 +45,7 @@ ADF     ?=
 WINDOW  ?=
 export MODEL KICKSTART FONT FULLSCREEN WINDOW ADF
 
-.PHONY: all run shot mcp font check clean disk
+.PHONY: all run shot mcp font check clean disk new
 all: build/hello
 
 build/hello: samples/hello.c $(FNSRC) $(FNHDR) | build
@@ -87,6 +90,25 @@ check:
 
 clean:
 	rm -rf build/hello build/fontdump build/dh0 build/shot.png build/shot.txt
+
+# make new: core/ only where a file is missing (a second kit keeps the project's own program);
+# DIR and NAME only from the command line (WSL sets NAME in the environment: the computer's
+# name; the QL kit has a DIR of its own)
+NEW_MACHINE := amiga
+NEW_NAME     = $(shell printf %s '$(if $(filter command line,$(origin NAME)),$(NAME),$(notdir $(abspath $(DIR))))' | tr A-Z a-z | tr -cd a-z0-9)
+new:
+	@[ '$(origin DIR)' = 'command line' ] || { echo 'usage: make new DIR=../my-game [NAME=mygame]'; exit 2; }
+	@[ ! -e '$(DIR)/platforms/$(NEW_MACHINE)' ] || { echo '$(DIR)/platforms/$(NEW_MACHINE) exists already'; exit 1; }
+	@n='$(NEW_NAME)'; n=$${n:-hello}; t='$(DIR)/platforms/$(NEW_MACHINE)'; \
+	mkdir -p '$(DIR)/core' "$$t" || exit 1; \
+	for f in template/core/*; do \
+	    if [ -e '$(DIR)/core/'$${f##*/} ]; then echo "$(DIR)/core/$${f##*/} is there already: kept"; \
+	    else cp "$$f" '$(DIR)/core/' || exit 1; fi; done; \
+	for f in template/platforms/$(NEW_MACHINE)/* template/platforms/$(NEW_MACHINE)/.gitignore; do \
+	    sed "s/@NAME@/$$n/g" "$$f" > "$$t/$${f##*/}" || exit 1; done; \
+	echo "$$t: $$n for the $(NEW_MACHINE) - next: cd $$t && make run"; \
+	case '$(abspath $(DIR))' in '$(abspath ..)'/*) ;; *) \
+	    echo "(the project is not next to this kit: build there with make DEV=$(CURDIR))";; esac
 
 # make disk: the program on a bootable floppy of its own (tools/mkadf.py: OFS, the kit's own boot
 # block, S/Startup-Sequence starts it), for a real Amiga, a Gotek or ADF=... here. The volume is

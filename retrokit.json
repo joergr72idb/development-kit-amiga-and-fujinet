@@ -68,8 +68,12 @@
     "shot": "make shot PROGRAM={file} SHOT_MS={ms} KEYS={keys}",
     "mcp": "make mcp PROGRAM={file}",
     "stop": null,
-    "disk": "make disk PROGRAM={file} IMAGE={image}"
+    "disk": "make disk PROGRAM={file} IMAGE={image}",
+    "new":   "make new DIR={dir} NAME={name}"
   },
+  "template": { "core": "template/core", "machine": "template/platforms/amiga", "creates": "platforms/amiga",
+               "program": "make -s program",
+               "note": "make new writes DIR/core/ (only missing files: the program, shared by all kits) and DIR/platforms/amiga/ (machine layer + Makefile: make, run, shot, disk, program); in DIR/platforms/amiga, make -s program prints the program's path" },
   "disk": { "format": "adf", "extension": ".adf", "boots": true,
            "note": "880 KB OFS floppy (tools/mkadf.py): boot block + S/Startup-Sequence start the program" },
   "shot": {

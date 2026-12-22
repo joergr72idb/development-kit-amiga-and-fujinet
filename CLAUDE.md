@@ -35,3 +35,4 @@
   unreleased FujiNet ports for other machines or private repos; keep the "Made with AI" note.
 - English everywhere. Commits as joergr72idb with the GitHub noreply address, ending with the
   Co-Authored-By line. Push only when asked.
+- `make new` (2026-12-22): `template/core/` is a copy of the Retro Workbench's `template/core/` (its `tools/sync-template.sh` writes it, its unit test checks it): change it there, not here. `template/platforms/*/` is this kit's own.
