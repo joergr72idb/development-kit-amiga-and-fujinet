@@ -55,6 +55,12 @@
       "name_rule": "AmigaDOS: any name up to 30 characters, no spaces"
     }
   },
+  "memory": {
+    "read": "hunk-header",
+    "areas": [
+      { "name": "RAM", "size": 1048576, "note": "all hunks (code, data, BSS) from the hunk header, against FS-UAE's A500 (MODEL=): 512 KB chip + 512 KB slow RAM; AROS and the program's heap use part of it" }
+    ]
+  },
   "commands": {
     "check": "make check",
     "build": "make",
