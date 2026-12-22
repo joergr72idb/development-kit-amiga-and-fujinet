@@ -76,6 +76,11 @@ make shot PROGRAM=build/hello ADF=$PWD/build/hello.adf
 
 The boot block is our own 26 bytes (find `dos.library`, hand over to it), as on any DOS disk.
 
+`make disk` does the same with the kit's names: `make disk PROGRAM=/path/to/game` writes
+`/path/to/game.adf` (`IMAGE=path`: somewhere else; an `.adf` as `PROGRAM` is copied). The Retro
+Workbench runs it after every good build when the project file says `"disk": true`. Tested: FS-UAE
+boots `build/hello.adf` (`ADF=`) and the program runs.
+
 ## Your own programs
 
 Compile them with the kit's vbcc and link `lib/fujinet`:

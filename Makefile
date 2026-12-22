@@ -5,6 +5,8 @@
 #   make run                    FS-UAE in a window with FujiNet-PC on the serial port
 #   make shot                   the same without a window: build/shot.png + build/shot.txt
 #   make check                  is the kit ready?
+#   make disk                   PROGRAM as a bootable floppy image (tools/mkadf.py, 880 KB OFS) that starts it:
+#                               IMAGE=path (default: beside the program, .adf); an .adf as PROGRAM is copied
 #   make font                   the text reader's font, written by the Amiga itself (once per ROM;
 #                               make shot does it when it is missing)
 #
@@ -40,7 +42,7 @@ ADF     ?=
 WINDOW  ?=
 export MODEL KICKSTART FONT FULLSCREEN WINDOW ADF
 
-.PHONY: all run shot mcp font check clean
+.PHONY: all run shot mcp font check clean disk
 all: build/hello
 
 build/hello: samples/hello.c $(FNSRC) $(FNHDR) | build
@@ -85,3 +87,14 @@ check:
 
 clean:
 	rm -rf build/hello build/fontdump build/dh0 build/shot.png build/shot.txt
+
+# make disk: the program on a bootable floppy of its own (tools/mkadf.py: OFS, the kit's own boot
+# block, S/Startup-Sequence starts it), for a real Amiga, a Gotek or ADF=... here. The volume is
+# named after the program.
+IMAGE   ?= $(PROGRAM).adf
+disk:
+	@[ -f '$(PROGRAM)' ] || { echo "make disk: PROGRAM=file is missing or does not exist"; exit 2; }
+	@mkdir -p '$(dir $(IMAGE))'
+	@if [ '$(suffix $(PROGRAM))' = .adf ]; then [ '$(abspath $(PROGRAM))' = '$(abspath $(IMAGE))' ] || cp '$(PROGRAM)' '$(IMAGE)'; else \
+	  python3 -I tools/mkadf.py '$(IMAGE)' '$(PROGRAM)' --name '$(shell printf '%.30s' '$(basename $(notdir $(PROGRAM)))')' >/dev/null; fi
+	@echo "disk image: $(IMAGE)"

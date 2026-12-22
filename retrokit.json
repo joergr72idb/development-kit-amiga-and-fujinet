@@ -67,8 +67,11 @@
     "run": "make run PROGRAM={file}",
     "shot": "make shot PROGRAM={file} SHOT_MS={ms} KEYS={keys}",
     "mcp": "make mcp PROGRAM={file}",
-    "stop": null
+    "stop": null,
+    "disk": "make disk PROGRAM={file} IMAGE={image}"
   },
+  "disk": { "format": "adf", "extension": ".adf", "boots": true,
+           "note": "880 KB OFS floppy (tools/mkadf.py): boot block + S/Startup-Sequence start the program" },
   "shot": {
     "outputs": [
       "build/shot.png",
