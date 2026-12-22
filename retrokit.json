@@ -26,6 +26,17 @@
     }
   },
   "emulator": "FS-UAE 3.1.66 (built by the kit, patched for make shot) with AROS's Kickstart replacement",
+  "vendor": "Commodore",
+  "credits": [
+    {"name": "vbcc", "by": "Volker Barthelmann, Frank Wille", "role": "the C compiler, startup code and C library", "url": "http://www.compilers.de/vbcc.html"},
+    {"name": "vasm, vlink", "by": "Frank Wille, Volker Barthelmann", "role": "the assembler and the linker", "url": "http://sun.hasenbraten.de/vasm/"},
+    {"name": "NDK 3.2", "by": "Hyperion Entertainment and the AmigaOS 3.2 team", "role": "the OS headers and Autodocs", "url": "https://aminet.net/package/dev/misc/NDK3.2"},
+    {"name": "FS-UAE", "by": "Frode Solheim", "role": "the emulator", "url": "https://fs-uae.net/"},
+    {"name": "WinUAE and UAE", "by": "Toni Wilen, Bernd Schmidt and all UAE authors", "role": "the emulation core inside FS-UAE", "url": "https://www.winuae.net/"},
+    {"name": "AROS", "by": "the AROS Development Team", "role": "the free Kickstart replacement", "url": "https://aros.sourceforge.io/"},
+    {"name": "FujiNet firmware", "by": "the FujiNet developers", "role": "built as FujiNet-PC", "url": "https://github.com/FujiNetWIFI/fujinet-firmware"},
+    {"name": "fujinet-lib", "by": "the FujiNet developers", "role": "the C library for the FujiNet", "url": "https://github.com/FujiNetWIFI/fujinet-lib"}
+  ],
   "roms": [
     {
       "file": "KICKSTART=/path/to/kick.rom",
