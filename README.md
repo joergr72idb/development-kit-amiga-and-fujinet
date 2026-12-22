@@ -31,6 +31,10 @@ make check                  # "the kit is ready"
 make versions               # what is built here, one line per part (for bug reports)
 ```
 
+Tags (`v1.0`, `v1.1`, ...) mark tested sets: the kit with exactly the tool versions its setup
+pins, checked with `make check` and a shot. `git checkout v1.0` gives the kit as it was tested;
+the tag's message lists the versions (`git show v1.0`). `main` may be newer and not tested yet.
+
 The script never runs sudo. If system packages are missing, it prints the `sudo apt install ...`
 line and stops. FujiNet-PC (RS232) is built from
 [fujinet-firmware](https://github.com/FujiNetWIFI/fujinet-firmware) (about 15 minutes); an
