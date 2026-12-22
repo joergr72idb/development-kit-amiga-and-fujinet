@@ -28,6 +28,7 @@ Amiga programs are built and tested the same way as on the other machines.
 ```sh
 tools/setup-linux.sh        # vbcc, NDK 3.2, FS-UAE (about 5 minutes), FujiNet-PC
 make check                  # "the kit is ready"
+make versions               # what is built here, one line per part (for bug reports)
 ```
 
 The script never runs sudo. If system packages are missing, it prints the `sudo apt install ...`

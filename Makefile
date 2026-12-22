@@ -47,7 +47,7 @@ ADF     ?=
 WINDOW  ?=
 export MODEL KICKSTART FONT FULLSCREEN WINDOW ADF
 
-.PHONY: all run shot mcp ports font check clean disk new
+.PHONY: all run shot mcp ports font check clean disk new versions
 all: build/hello
 
 build/hello: samples/hello.c $(FNSRC) $(FNHDR) | build
@@ -88,6 +88,11 @@ $(FONT): | build/fontdump
 	NOTEXT=1 ARGS=DH0:font.txt tools/amirun.sh shot build/fontdump 1200 > /dev/null
 	cp build/dh0/font.txt '$@'
 	@echo "$(notdir $@): $$(head -1 '$@')"
+
+# make versions: what this kit has built on this computer, one "name: version" line per part
+# (git checkouts in src/, versions in download names, tools from apt/brew) - for bug reports
+versions:
+	@tools/versions.sh 'vbcc=grep -ao "vbcc V[0-9][0-9.a-z]*" opt/vbcc/bin/vbccm68k' 'vasm=grep -ao "vasm [0-9][0-9.a-z]*" opt/vbcc/bin/vasmm68k_mot' 'NDK=ls src/dl/NDK*'
 
 check:
 	@ok=1; \
