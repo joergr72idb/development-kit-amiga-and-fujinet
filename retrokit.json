@@ -122,6 +122,10 @@
     "command": "python3 tools/amiga_mcp.py",
     "started_by": "make mcp"
   },
+  "web": [
+    { "what": "FujiNet web UI", "url": "http://127.0.0.1:{WEB_PORT}/" },
+    { "what": "Test web server (www/)", "url": "http://127.0.0.1:{TEST_PORT}/" }
+  ],
   "ports": {
     "WEB_PORT": {
       "default": 8016,
