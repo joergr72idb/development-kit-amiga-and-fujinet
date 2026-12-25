@@ -26,6 +26,10 @@
   To change the patch: edit src/fs-uae-3.1.66, rebuild, diff against a fresh tarball.
 - tools/mkadf.py: bootable OFS ADF (own 26-byte boot block, S/Startup-Sequence); ADF=file makes
   amirun boot from it instead of DH0. Tested in FS-UAE with AROS (a demo, 2026-12-17).
+- macOS (2026-12-26): `tools/setup-macos.sh` builds NDK (7zz), FS-UAE (`CXXFLAGS=-Wno-c++11-narrowing`:
+  clang rejects the narrowing in blkdev.cpp; openal-soft is keg-only -> PKG_CONFIG_PATH) and FujiNet-PC.
+  vbcc is NOT set up there: no macOS binaries, vasm/vlink source by email only (author's decision since
+  2026-11 - do not look for mirrors). amirun.sh sets SDL_VIDEO_EXTERNAL_CONTEXT=1 on macOS (SDL3 offscreen).
 - Never sudo. Never download or commit Kickstart ROMs: the user brings one (`KICKSTART=`), AROS is
   the fallback.
 - The reference library (`../reference`) was not on this computer when the kit was made; the serial

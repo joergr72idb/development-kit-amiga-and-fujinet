@@ -31,6 +31,19 @@ make check                  # "the kit is ready"
 make versions               # what is built here, one line per part (for bug reports)
 ```
 
+### macOS (partly)
+
+```sh
+tools/setup-macos.sh        # Homebrew packages, then NDK 3.2, FS-UAE, FujiNet-PC
+```
+
+Apple Silicon, macOS 27, tested 2026-12-26: NDK 3.2, FS-UAE 3.1.66 (with the kit's patch) and
+FujiNet-PC build. **vbcc does not**: the multi-target archive the Linux setup uses has Linux binaries
+only, and vasm/vlink have no macOS build - their author no longer offers the source for public download
+(sun.hasenbraten.de). Until there is a macOS vbcc in `opt/vbcc` (`bin/vc`, `vbccm68k`, `vasmm68k_mot`,
+`vlink`, plus `targets/` and `config/` as in the Linux archive), compile on Linux; `make check` shows it
+as MISSING.
+
 Tags (`v1.0`, `v1.1`, ...) mark tested sets: the kit with exactly the tool versions its setup
 pins, checked with `make check` and a shot. `git checkout v1.0` gives the kit as it was tested;
 the tag's message lists the versions (`git show v1.0`). `main` may be newer and not tested yet.
@@ -197,6 +210,7 @@ byte away).
 | Path | What |
 |---|---|
 | `tools/setup-linux.sh` | the setup (parts: vbcc ndk fs-uae fujinet-pc) |
+| `tools/setup-macos.sh` | the same on macOS, without vbcc (see Setup) |
 | `tools/amirun.sh` | `make run` / `make shot`: drive DH0:, ptybridge, FujiNet-PC, test web server, FS-UAE |
 | `tools/ptybridge.py`, `tools/fujinet-pc.sh` | virtual serial cable and FujiNet-PC |
 | `tools/amitext.py`, `tools/fontdump.c` | the text reader, and the Amiga program that writes its font |

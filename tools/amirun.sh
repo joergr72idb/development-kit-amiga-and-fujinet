@@ -34,7 +34,10 @@ WEB_PORT=${WEB_PORT:-8016}
 TEST_PORT=${TEST_PORT:-6816}
 FSUAE="$K/opt/fs-uae/bin/fs-uae"
 
-[ -x "$FSUAE" ] || { echo "FS-UAE not built: tools/setup-linux.sh fs-uae" >&2; exit 1; }
+# macOS: SDL3 (behind sdl2-compat) gives every window OpenGL by default, which SDL's offscreen
+# driver cannot create - SDL_VIDEO_EXTERNAL_CONTEXT=1 turns that default off
+if [ "$(uname -s)" = Darwin ]; then export SDL_VIDEO_EXTERNAL_CONTEXT=1; fi
+[ -x "$FSUAE" ] || { echo "FS-UAE not built: tools/setup-linux.sh fs-uae (macOS: setup-macos.sh)" >&2; exit 1; }
 [ -f "$PROG" ] || { echo "no program: $PROG" >&2; exit 1; }
 mkdir -p "$B/logs" "$B/fs-uae/base"
 

@@ -24,6 +24,9 @@
 #   FULLSCREEN=1                run/mcp full screen (Alt+Enter switches back to the window)
 #   WINDOW=1280x1024            the window's size
 
+DARWIN  := $(filter Darwin,$(shell uname -s))
+SETUP   := tools/setup-$(if $(DARWIN),macos,linux).sh
+APT     := $(if $(DARWIN),brew install,sudo apt install)
 K       := $(abspath .)
 VBCC    := $(K)/opt/vbcc
 NDK     := $(K)/opt/ndk/Include_H
@@ -97,11 +100,11 @@ versions:
 check:
 	@ok=1; \
 	need() { if [ -e "$$1" ]; then printf 'ok        %s\n' "$$2"; else printf 'MISSING   %s - %s\n' "$$2" "$$3"; ok=0; fi; }; \
-	need '$(VBCC)/bin/vc' 'vbcc (vc, vbccm68k, vasm, vlink)' 'tools/setup-linux.sh vbcc'; \
-	need '$(NDK)/exec/types.h' 'NDK 3.2 headers' 'tools/setup-linux.sh ndk'; \
-	need '$(K)/opt/fs-uae/bin/fs-uae' 'FS-UAE (with the make shot patch, AROS ROM)' 'tools/setup-linux.sh fs-uae'; \
-	need '$(K)/build/fujinet-pc/fujinet' 'FujiNet-PC (RS232)' 'tools/setup-linux.sh fujinet-pc'; \
-	if python3 -c 'import PIL' 2>/dev/null; then echo 'ok        python3 + PIL'; else echo 'MISSING   python3 + PIL - sudo apt install python3-pil'; ok=0; fi; \
+	need '$(VBCC)/bin/vc' 'vbcc (vc, vbccm68k, vasm, vlink)' '$(SETUP) vbcc'; \
+	need '$(NDK)/exec/types.h' 'NDK 3.2 headers' '$(SETUP) ndk'; \
+	need '$(K)/opt/fs-uae/bin/fs-uae' 'FS-UAE (with the make shot patch, AROS ROM)' '$(SETUP) fs-uae'; \
+	need '$(K)/build/fujinet-pc/fujinet' 'FujiNet-PC (RS232)' '$(SETUP) fujinet-pc'; \
+	if python3 -c 'import PIL' 2>/dev/null; then echo 'ok        python3 + PIL'; else echo 'MISSING   python3 + PIL - $(if $(DARWIN),brew install pillow,sudo apt install python3-pil)'; ok=0; fi; \
 	if [ $$ok = 1 ]; then echo "the kit is ready"; else echo "the kit is NOT ready: see MISSING above"; exit 1; fi
 
 clean:
