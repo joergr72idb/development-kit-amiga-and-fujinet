@@ -106,7 +106,7 @@ $(FONT): | build/fontdump
 # make versions: what this kit has built on this computer, one "name: version" line per part
 # (git checkouts in src/, versions in download names, tools from apt/brew) - for bug reports
 versions:
-	@tools/versions.sh 'amiga-gcc=$(AMIGAGCC)/bin/m68k-amigaos-gcc --version' 'vbcc=grep -ao "vbcc V[0-9][0-9.a-z]*" opt/vbcc/bin/vbccm68k' 'vasm=grep -ao "vasm [0-9][0-9.a-z]*" opt/vbcc/bin/vasmm68k_mot' 'NDK=ls src/dl/NDK*'
+	@tools/versions.sh $(if $(filter gcc,$(TOOLCHAIN)),'gcc=$(CC) --version','vbcc=grep -ao "vbcc V[0-9][0-9.a-z]*" opt/vbcc/bin/vbccm68k' 'vasm=grep -ao "vasm [0-9][0-9.a-z]*" opt/vbcc/bin/vasmm68k_mot') 'NDK=ls src/dl/NDK*'
 
 check:
 	@ok=1; \
