@@ -11,7 +11,7 @@ Amiga programs are built and tested the same way as on the other machines.
 
 | Part | What |
 |---|---|
-| Compiler | vbcc (`vc +aos68k`) with vasm and vlink, NDK 3.2 headers (Hyperion, from Aminet) |
+| Compiler | GCC 6.5 from [amiga-gcc](https://codeberg.org/bebbo/amiga-gcc) (`m68k-amigaos-gcc -noixemul`: binutils with AmigaOS hunks, libnix, NDK 3.2 headers), or vbcc (`vc +aos68k`) with vasm and vlink; `TOOLCHAIN=gcc` or `vbcc` picks one, default GCC when it is set up |
 | Emulator | FS-UAE 3.1.66, built by the kit, with a small patch for `make shot` |
 | Kickstart | AROS's free Kickstart replacement (comes with FS-UAE); your own with `KICKSTART=` |
 | Network | **FujiNet on the serial port**: FujiBus (SLIP-framed packets) to fujinet-firmware's RS232 build. In the emulator that is FujiNet-PC on a virtual serial cable; on a real Amiga it will be an RS232 FujiNet |
@@ -31,18 +31,22 @@ make check                  # "the kit is ready"
 make versions               # what is built here, one line per part (for bug reports)
 ```
 
-### macOS (partly)
+`tools/setup-linux.sh amiga-gcc` (optional, about 15 minutes) builds the GNU compiler too; from then on
+`make` uses it (`make TOOLCHAIN=vbcc` still takes vbcc). It is made and tested on macOS, not yet on Linux.
+
+### macOS
 
 ```sh
-tools/setup-macos.sh        # Homebrew packages, then NDK 3.2, FS-UAE, FujiNet-PC
+tools/setup-macos.sh        # Homebrew packages, then NDK 3.2, amiga-gcc (~15 min), FS-UAE, FujiNet-PC
 ```
 
-Apple Silicon, macOS 27, tested 2026-12-26: NDK 3.2, FS-UAE 3.1.66 (with the kit's patch) and
-FujiNet-PC build. **vbcc does not**: the multi-target archive the Linux setup uses has Linux binaries
-only, and vasm/vlink have no macOS build - their author no longer offers the source for public download
-(sun.hasenbraten.de). Until there is a macOS vbcc in `opt/vbcc` (`bin/vc`, `vbccm68k`, `vasmm68k_mot`,
-`vlink`, plus `targets/` and `config/` as in the Linux archive), compile on Linux; `make check` shows it
-as MISSING.
+Apple Silicon, macOS 27, tested 2026-12-26: `make`, `make shot` (the output below). The compiler on
+macOS is GCC from Stefan "Bebbo" Franke's [amiga-gcc](https://codeberg.org/bebbo/amiga-gcc) (GCC 6.5,
+binutils 2.47 with AmigaOS hunks, libnix, NDK 3.2 headers, all pinned), built with Homebrew's gcc-12 as
+its README says; `tools/amiga-gcc-kit.mk` adds the system zlib and a build order its Makefile lacks for
+a C-only build. vbcc is not available on macOS: its archive has Linux binaries only, and vasm/vlink's
+author no longer offers their source for download. Headless FS-UAE runs use a hidden window on macOS
+(`window_hidden`): FS-UAE draws with OpenGL, which SDL's offscreen driver does not have there.
 
 Tags (`v1.0`, `v1.1`, ...) mark tested sets: the kit with exactly the tool versions its setup
 pins, checked with `make check` and a shot. `git checkout v1.0` gives the kit as it was tested;
@@ -73,7 +77,7 @@ make ports                  # can make shot start? not while this kit's FS-UAE r
 FujiNet (the kit's test web server, `www/`):
 
 ```
-Hello from vbcc on the Amiga!
+Hello from GCC on the Amiga!
 exec.library version 51
 HTTP GET: 31 bytes
 Hello, Amiga - from FujiNet-PC
@@ -102,7 +106,15 @@ boots `build/hello.adf` (`ADF=`) and the program runs.
 
 ## Your own programs
 
-Compile them with the kit's vbcc and link `lib/fujinet`:
+Compile them with the kit's compiler and link `lib/fujinet`. With GCC:
+
+```make
+DEV   := ../development-kit-amiga-and-fujinet
+$(DEV)/opt/amiga-gcc/bin/m68k-amigaos-gcc -noixemul -m68000 -O1 -I$(DEV)/lib/fujinet \
+    -o build/prog prog.c $(DEV)/lib/fujinet/fujibus.c $(DEV)/lib/fujinet/fujinet-network.c
+```
+
+With vbcc:
 
 ```make
 DEV   := ../development-kit-amiga-and-fujinet
@@ -210,7 +222,8 @@ byte away).
 | Path | What |
 |---|---|
 | `tools/setup-linux.sh` | the setup (parts: vbcc ndk fs-uae fujinet-pc) |
-| `tools/setup-macos.sh` | the same on macOS, without vbcc (see Setup) |
+| `tools/setup-macos.sh` | the same on macOS, with amiga-gcc instead of vbcc (see Setup) |
+| `tools/amiga-gcc-kit.mk` | the kit's additions to amiga-gcc's Makefile (system zlib, build order) |
 | `tools/amirun.sh` | `make run` / `make shot`: drive DH0:, ptybridge, FujiNet-PC, test web server, FS-UAE |
 | `tools/ptybridge.py`, `tools/fujinet-pc.sh` | virtual serial cable and FujiNet-PC |
 | `tools/amitext.py`, `tools/fontdump.c` | the text reader, and the Amiga program that writes its font |
@@ -234,6 +247,7 @@ The kit's own files are MIT (LICENSE), except:
 - `patches/fs-uae-kit.patch`: a change to FS-UAE, GPL-2.0 like FS-UAE.
 
 The setup downloads the following; the kit does not contain them:
+- amiga-gcc: GCC and binutils GPL-3.0, libnix public domain; see its README for the other parts.
 - vbcc: free for non-commercial use, see its documentation.
 - NDK 3.2: Hyperion Entertainment.
 - FS-UAE: GPL-2.0.
@@ -250,7 +264,9 @@ me can play, learn and teach with it. Thank you, all of you - this kit would not
 
 | Project | People | What it does here |
 |---|---|---|
-| [vbcc](http://www.compilers.de/vbcc.html) | Volker Barthelmann, Frank Wille | the C compiler, with its Amiga target, startup code and C library |
+| [amiga-gcc](https://codeberg.org/bebbo/amiga-gcc) | Stefan "Bebbo" Franke | GCC, binutils and libnix for AmigaOS - the C compiler |
+| [GCC](https://gcc.gnu.org/), [GNU Binutils](https://www.gnu.org/software/binutils/) | the Free Software Foundation and contributors | the compiler, assembler and linker inside amiga-gcc |
+| [vbcc](http://www.compilers.de/vbcc.html) | Volker Barthelmann, Frank Wille | the other C compiler, with its Amiga target, startup code and C library |
 | [vasm](http://sun.hasenbraten.de/vasm/), [vlink](http://sun.hasenbraten.de/vlink/) | Frank Wille, Volker Barthelmann | the assembler and the linker |
 | [NDK 3.2](https://aminet.net/package/dev/misc/NDK3.2) | Hyperion Entertainment and the AmigaOS 3.2 team | the OS headers and Autodocs - the serial code was written from them |
 | [Aminet](https://aminet.net/) | its maintainers, since 1992 | where the NDK comes from, and the Amiga's memory |

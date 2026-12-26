@@ -2,12 +2,14 @@
 # Sets up the Amiga kit in opt/ (downloads in src/dl, logs in build/logs/). macOS with Homebrew, Apple
 # Silicon tested (Linux: setup-linux.sh).
 #   tools/setup-macos.sh                       everything that is missing
-#   tools/setup-macos.sh fs-uae vbcc ...       (re)do only the named parts: vbcc ndk fs-uae fujinet-pc
+#   tools/setup-macos.sh fs-uae ...            (re)do only the named parts: ndk amiga-gcc fs-uae fujinet-pc
 #
-#   vbcc        NOT on macOS yet: the binary archive is for Linux only, and vasm/vlink have no macOS
-#               build - their author sends the source by email only (sun.hasenbraten.de). Put a
-#               vbcc tree with macOS binaries into opt/vbcc yourself (bin/vc, vbccm68k, vasmm68k_mot,
-#               vlink; targets/ and config/ as in the Linux archive).
+#   amiga-gcc   the C compiler: Stefan "Bebbo" Franke's amiga-gcc (codeberg.org/bebbo/amiga-gcc) -
+#               GCC 6.5, binutils 2.47 with AmigaOS hunks, libnix, NDK 3.2 headers, all pinned; built
+#               with Homebrew's gcc-12 as amiga-gcc's README says for macOS (about 15 minutes).
+#               tools/amiga-gcc-kit.mk adds what its Makefile needs here (system zlib, build order).
+#   (vbcc is not available on macOS: Linux binaries only, vasm/vlink source by email from the author.
+#    A vbcc tree with macOS binaries in opt/vbcc still works: make TOOLCHAIN=vbcc)
 #   ndk         Hyperion's NDK 3.2 (Aminet dev/misc/NDK3.2): the OS headers (exec/, devices/, ...)
 #   fs-uae      FS-UAE 3.1.66 built from its release tarball, with the kit's patch for make shot
 #               (patches/fs-uae-kit.patch). Comes with AROS's free Kickstart replacement.
@@ -23,6 +25,10 @@ JOBS="$(sysctl -n hw.ncpu)"
 # as tested 2026-12-17
 NDK_URL=https://aminet.net/dev/misc/NDK3.2.lha
 NDK_SHA256=96cabd4ad683dced632e147bf86dee0f50dcb1254386216c25c362916a6409bb
+AMIGAGCC_REV=5515030             # codeberg.org/bebbo/amiga-gcc (2026-12-23)
+AMIGAGCC_PIN="gcc:850ebd2bb binutils:80e240c86 libnix:f4d6b51a3 sfdc:691a24306 fd2sfd:7b73220f9 \
+amiga-netinclude:d35115bcc fd2pragma:8c0f352c3"   # its modules (branches in its default-repos)
+ZLIB_URL=https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz  # amiga-gcc's zlib.net link is gone
 FSUAE_VER=3.1.66
 FSUAE_URL=https://github.com/FrodeSolheim/fs-uae/releases/download/v$FSUAE_VER/fs-uae-$FSUAE_VER.tar.xz
 FSUAE_SHA256=606e1868b500413d69bd33bb469f8fd08d6c08988801f17b7dd022f3fbe23832
@@ -46,11 +52,35 @@ sha() {  # sha <file> <sha256> strict|warn
 
 prereqs() {
     brew install pkgconf sevenzip sdl2 glib openal-soft libpng libsamplerate gettext pillow
+    # amiga-gcc (its README's macOS list) + coreutils (GNU sha256sum)
+    brew install bash make wget lhasa gmp mpfr libmpc flex gnu-sed texinfo autoconf bison coreutils gcc@12
 }
 
-setup_vbcc() {
-    step vbcc vbcc
-    echo "    vbcc is not built on macOS (see the top of this script): opt/vbcc/bin/vc is missing"
+setup_amiga_gcc() {
+    step "amiga-gcc (about 15 minutes)" amiga-gcc
+    A="$SRC/amiga-gcc"
+    [ -d "$A/.git" ] || git clone -q https://codeberg.org/bebbo/amiga-gcc.git "$A"
+    git -C "$A" fetch -q origin && git -C "$A" checkout -q "$AMIGAGCC_REV"
+    [ -f "$A/.repos" ] || cp "$A/default-repos" "$A/.repos"
+    mkdir -p "$A/projects" "$A/download"
+    for p in $AMIGAGCC_PIN; do       # its modules at the tested commits (it would clone branch heads)
+        m=${p%%:*}; rev=${p#*:}
+        url=$(awk -v m="$m" '$1 == m {print $2}' "$A/.repos"); br=$(awk -v m="$m" '$1 == m {print $3}' "$A/.repos")
+        [ -d "$A/projects/$m/.git" ] || git clone -q -b "$br" "$url" "$A/projects/$m"
+        git -C "$A/projects/$m" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$A/projects/$m" fetch -q origin "$br"
+        git -C "$A/projects/$m" checkout -q "$rev"
+    done
+    cp "$DL/NDK3.2.lha" "$A/download/NDK3.2.lha"     # the same archive (setup_ndk checked it)
+    [ -s "$A/download/zlib-1.3.2.tar.xz" ] || curl -sfL -o "$A/download/zlib-1.3.2.tar.xz" "$ZLIB_URL"
+    (   cd "$A"
+        export PATH="$(brew --prefix coreutils)/libexec/gnubin:$(brew --prefix bison)/bin:$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+        export CC=gcc-12 CXX=g++-12
+        for t in binutils fd2sfd sfdc gcc kit-libgcc; do
+            echo "== $t"
+            gmake -f "$K/tools/amiga-gcc-kit.mk" -j"$JOBS" $t NDK=3.2 PREFIX="$OPT/amiga-gcc" SHELL="$(brew --prefix)/bin/bash" || exit 1
+        done ) >"$LOG/amiga-gcc.log" 2>&1 || { tail -20 "$LOG/amiga-gcc.log"; echo "amiga-gcc failed (and see src/amiga-gcc/log/)"; exit 1; }
+    "$OPT/amiga-gcc/bin/m68k-amigaos-gcc" --version | head -1
+    touch "$OPT/amiga-gcc/.kit-done"         # (an empty libgcc.a is there after a stopped build too)
 }
 
 setup_ndk() {
@@ -86,9 +116,10 @@ need() {  # need <part> <file that shows it is there>: always when named, else o
 }
 NAMED="$*"
 prereqs
-for p in ${NAMED:-vbcc ndk fs-uae fujinet-pc}; do
+for p in ${NAMED:-ndk amiga-gcc fs-uae fujinet-pc}; do
     case "$p" in
-        vbcc)       if need vbcc "$OPT/vbcc/bin/vc"; then setup_vbcc; fi ;;
+        amiga-gcc)  if need amiga-gcc "$OPT/amiga-gcc/.kit-done"; then setup_amiga_gcc; fi ;;
+        vbcc)       echo "vbcc is not available on macOS (see the top of this script)"; exit 1 ;;
         ndk)        if need ndk "$OPT/ndk/Include_H/exec/types.h"; then setup_ndk; fi ;;
         fs-uae)     if need fs-uae "$OPT/fs-uae/bin/fs-uae"; then setup_fsuae; fi ;;
         fujinet-pc) if need fujinet-pc "$K/build/fujinet-pc/fujinet"; then setup_fujinet_pc; fi ;;

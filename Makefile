@@ -28,12 +28,23 @@ DARWIN  := $(filter Darwin,$(shell uname -s))
 SETUP   := tools/setup-$(if $(DARWIN),macos,linux).sh
 APT     := $(if $(DARWIN),brew install,sudo apt install)
 K       := $(abspath .)
+# The compiler: GCC (bebbo's amiga-gcc: GCC 6.5, binutils with AmigaOS hunks, libnix, NDK 3.2 headers)
+# when opt/amiga-gcc is there, else vbcc. TOOLCHAIN=vbcc|gcc picks one.
+AMIGAGCC := $(K)/opt/amiga-gcc
 VBCC    := $(K)/opt/vbcc
 NDK     := $(K)/opt/ndk/Include_H
+TOOLCHAIN ?= $(if $(wildcard $(AMIGAGCC)/bin/m68k-amigaos-gcc),gcc,vbcc)
 export VBCC
+ifeq ($(TOOLCHAIN),gcc)
+CC      := $(AMIGAGCC)/bin/m68k-amigaos-gcc
+CFLAGS  := -noixemul -m68000 -O1 -Wall -I$(K)/lib/fujinet
+LDLIBS  :=
+else
 export PATH := $(VBCC)/bin:$(PATH)
 CC      := $(VBCC)/bin/vc
 CFLAGS  := +aos68k -c99 -O1 -I$(NDK) -I$(K)/lib/fujinet
+LDLIBS  := -lamiga
+endif
 FNSRC   := lib/fujinet/fujibus.c lib/fujinet/fujinet-network.c
 FNHDR   := lib/fujinet/fujibus.h lib/fujinet/fujinet-network.h
 
@@ -54,7 +65,7 @@ export MODEL KICKSTART FONT FULLSCREEN WINDOW ADF
 all: build/hello
 
 build/hello: samples/hello.c $(FNSRC) $(FNHDR) | build
-	$(CC) $(CFLAGS) -o $@ samples/hello.c $(FNSRC) -lamiga
+	$(CC) $(CFLAGS) -o $@ samples/hello.c $(FNSRC) $(LDLIBS)
 
 build/fontdump: tools/fontdump.c | build
 	$(CC) $(CFLAGS) -o $@ tools/fontdump.c
@@ -95,12 +106,12 @@ $(FONT): | build/fontdump
 # make versions: what this kit has built on this computer, one "name: version" line per part
 # (git checkouts in src/, versions in download names, tools from apt/brew) - for bug reports
 versions:
-	@tools/versions.sh 'vbcc=grep -ao "vbcc V[0-9][0-9.a-z]*" opt/vbcc/bin/vbccm68k' 'vasm=grep -ao "vasm [0-9][0-9.a-z]*" opt/vbcc/bin/vasmm68k_mot' 'NDK=ls src/dl/NDK*'
+	@tools/versions.sh 'amiga-gcc=$(AMIGAGCC)/bin/m68k-amigaos-gcc --version' 'vbcc=grep -ao "vbcc V[0-9][0-9.a-z]*" opt/vbcc/bin/vbccm68k' 'vasm=grep -ao "vasm [0-9][0-9.a-z]*" opt/vbcc/bin/vasmm68k_mot' 'NDK=ls src/dl/NDK*'
 
 check:
 	@ok=1; \
 	need() { if [ -e "$$1" ]; then printf 'ok        %s\n' "$$2"; else printf 'MISSING   %s - %s\n' "$$2" "$$3"; ok=0; fi; }; \
-	need '$(VBCC)/bin/vc' 'vbcc (vc, vbccm68k, vasm, vlink)' '$(SETUP) vbcc'; \
+	$(if $(filter gcc,$(TOOLCHAIN)),need '$(AMIGAGCC)/bin/m68k-amigaos-gcc' 'amiga-gcc (GCC 6.5, binutils, libnix, NDK 3.2)' '$(SETUP) amiga-gcc',need '$(VBCC)/bin/vc' 'vbcc (vc, vbccm68k, vasm, vlink)' '$(SETUP) vbcc'); \
 	need '$(NDK)/exec/types.h' 'NDK 3.2 headers' '$(SETUP) ndk'; \
 	need '$(K)/opt/fs-uae/bin/fs-uae' 'FS-UAE (with the make shot patch, AROS ROM)' '$(SETUP) fs-uae'; \
 	need '$(K)/build/fujinet-pc/fujinet' 'FujiNet-PC (RS232)' '$(SETUP) fujinet-pc'; \

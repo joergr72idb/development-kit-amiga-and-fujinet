@@ -4,7 +4,7 @@
  * 2. Opens the serial port (FujiBus, lib/fujinet) and fetches http://127.0.0.1:6816/hello.txt
  *    through FujiNet - the kit's test web server on the PC (make run and make shot start it).
  *
- * Built with vbcc: make (build/hello). The network part uses fujinet-lib's calls
+ * Built with GCC (amiga-gcc) or vbcc: make (build/hello). The network part uses fujinet-lib's calls
  * (lib/fujinet/fujinet-network.h), like the programs for the Atari, C64, Apple II and CPC kits.
  */
 #include <stdio.h>
@@ -23,7 +23,11 @@ int main(void)
     int16_t n;
     int got = 0, tries;
 
+#ifdef __GNUC__
+    printf("Hello from GCC on the Amiga!\n");
+#else
     printf("Hello from vbcc on the Amiga!\n");
+#endif
     printf("exec.library version %d\n", (int)SysBase->LibNode.lib_Version);
 
     if (network_init() != FN_ERR_OK) {

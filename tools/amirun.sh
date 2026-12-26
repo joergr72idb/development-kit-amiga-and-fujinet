@@ -34,9 +34,9 @@ WEB_PORT=${WEB_PORT:-8016}
 TEST_PORT=${TEST_PORT:-6816}
 FSUAE="$K/opt/fs-uae/bin/fs-uae"
 
-# macOS: SDL3 (behind sdl2-compat) gives every window OpenGL by default, which SDL's offscreen
-# driver cannot create - SDL_VIDEO_EXTERNAL_CONTEXT=1 turns that default off
-if [ "$(uname -s)" = Darwin ]; then export SDL_VIDEO_EXTERNAL_CONTEXT=1; fi
+# Runs without a window (shot, MCP_HIDDEN): SDL's offscreen driver on Linux. FS-UAE draws with OpenGL,
+# which the offscreen driver has none of on macOS - there it gets a normal window, hidden (window_hidden).
+if [ "$(uname -s)" = Darwin ]; then HIDDEN_VIDEO=""; else HIDDEN_VIDEO="SDL_VIDEODRIVER=offscreen"; fi
 [ -x "$FSUAE" ] || { echo "FS-UAE not built: tools/setup-linux.sh fs-uae (macOS: setup-macos.sh)" >&2; exit 1; }
 [ -f "$PROG" ] || { echo "no program: $PROG" >&2; exit 1; }
 mkdir -p "$B/logs" "$B/fs-uae/base"
@@ -86,7 +86,10 @@ CFG="$B/fs-uae/kit.fs-uae"
     case "${WINDOW:-}" in
     *x*) echo "window_width = ${WINDOW%x*}"; echo "window_height = ${WINDOW#*x}" ;;
     esac
-    if [ "$MODE" = shot ] || [ -n "${MCP_HIDDEN:-}" ]; then echo "sound = 0"; fi
+    if [ "$MODE" = shot ] || [ -n "${MCP_HIDDEN:-}" ]; then
+        echo "sound = 0"
+        if [ -z "$HIDDEN_VIDEO" ]; then echo "window_hidden = 1"; fi
+    fi
 } > "$CFG"
 
 # the key script, as FS-UAE's low-level steps (patches/fs-uae-kit.patch)
@@ -105,7 +108,7 @@ mcp)
     export FSUAE_MCP="$B/mcp/amiga.sock"
     echo "FS-UAE with the control socket build/mcp/amiga.sock - quit with the MCP tool quit or Ctrl+C"
     if [ -n "${MCP_HIDDEN:-}" ]; then
-        SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy "$FSUAE" "$CFG" > "$B/logs/fs-uae.log" 2>&1
+        env $HIDDEN_VIDEO SDL_AUDIODRIVER=dummy "$FSUAE" "$CFG" > "$B/logs/fs-uae.log" 2>&1
     else
         "$FSUAE" "$CFG" > "$B/logs/fs-uae.log" 2>&1
     fi
@@ -113,7 +116,7 @@ mcp)
     ;;
 shot)
     rm -f "$B/shot.png" "$B/shot.txt"
-    FSUAE_SHOT="$B/shot.png" FSUAE_SHOT_FRAMES="$FRAMES" SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy \
+    FSUAE_SHOT="$B/shot.png" FSUAE_SHOT_FRAMES="$FRAMES" env $HIDDEN_VIDEO SDL_AUDIODRIVER=dummy \
         timeout $((FRAMES / 50 + 60)) "$FSUAE" "$CFG" > "$B/logs/fs-uae.log" 2>&1 || true
     [ -f "$B/shot.png" ] || { echo "no screenshot: build/logs/fs-uae.log" >&2; exit 1; }
     if [ -n "${NOTEXT:-}" ]; then echo "screenshot: build/shot.png"; exit 0; fi

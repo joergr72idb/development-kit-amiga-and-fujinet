@@ -1,4 +1,4 @@
-# @NAME@ - Commodore Amiga (vbcc + NDK), made with `make new` of development-kit-amiga-and-fujinet.
+# @NAME@ - Commodore Amiga (GCC or vbcc + NDK), made with `make new` of development-kit-amiga-and-fujinet.
 #
 #   make           build/@NAME@ (an AmigaOS program): the C files in ../../core/ together with platform.c
 #   make run       the kit's FS-UAE with the program
@@ -17,7 +17,10 @@ DEV     ?= $(firstword $(wildcard $(TOP)/devkits/$(KIT) $(abspath $(TOP)/../$(KI
 ifeq ($(DEV),)
 $(error the Amiga kit $(KIT) is neither in $(TOP)/devkits/ nor next to $(TOP): make DEV=/path/to/kit)
 endif
+# the kit's compiler: amiga-gcc when it is there, else vbcc (TOOLCHAIN=gcc|vbcc picks one)
+AMIGAGCC := $(DEV)/opt/amiga-gcc
 VBCC    := $(DEV)/opt/vbcc
+TOOLCHAIN ?= $(if $(wildcard $(AMIGAGCC)/bin/m68k-amigaos-gcc),gcc,vbcc)
 export VBCC
 export PATH := $(VBCC)/bin:$(PATH)
 SHOT_MS ?= 30000
@@ -26,7 +29,15 @@ KEYS    ?=
 CORE    := $(wildcard ../../core/*.c)
 HDRS    := $(wildcard ../../core/*.h) platform.h
 PROG    := build/$(NAME)
+ifeq ($(TOOLCHAIN),gcc)
+CC      := $(AMIGAGCC)/bin/m68k-amigaos-gcc
+CFLAGS  := -noixemul -m68000 -O1 -Wall -I. -I../../core
+LDLIBS  :=
+else
+CC      := $(VBCC)/bin/vc
 CFLAGS  := +aos68k -c99 -O1 -I$(DEV)/opt/ndk/Include_H -I. -I../../core
+LDLIBS  := -lamiga
+endif
 
 .PHONY: all run shot disk program clean
 .DELETE_ON_ERROR:
@@ -34,7 +45,7 @@ all: $(PROG)
 
 $(PROG): $(CORE) platform.c $(HDRS)
 	mkdir -p build
-	$(VBCC)/bin/vc $(CFLAGS) -o $@ $(CORE) platform.c -lamiga
+	$(CC) $(CFLAGS) -o $@ $(CORE) platform.c $(LDLIBS)
 
 run: $(PROG)
 	$(MAKE) -C $(DEV) run PROGRAM=$(CURDIR)/$(PROG)

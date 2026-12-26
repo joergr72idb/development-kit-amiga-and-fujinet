@@ -14,7 +14,7 @@
   "languages": [
     {
       "id": "c",
-      "tool": "vbcc (vc +aos68k) with NDK 3.2 headers, vasm, vlink"
+      "tool": "GCC 6.5 (amiga-gcc: m68k-amigaos-gcc -noixemul, libnix, NDK 3.2 headers) when opt/amiga-gcc is set up, else vbcc (vc +aos68k) with NDK 3.2 headers, vasm, vlink; TOOLCHAIN=gcc|vbcc"
     }
   ],
   "network": {
@@ -28,7 +28,9 @@
   "emulator": "FS-UAE 3.1.66 (built by the kit, patched for make shot) with AROS's Kickstart replacement",
   "vendor": "Commodore",
   "credits": [
-    {"name": "vbcc", "by": "Volker Barthelmann, Frank Wille", "role": "the C compiler, startup code and C library", "url": "http://www.compilers.de/vbcc.html"},
+    {"name": "amiga-gcc", "by": "Stefan \"Bebbo\" Franke", "role": "GCC, binutils and libnix for AmigaOS: the C compiler", "url": "https://codeberg.org/bebbo/amiga-gcc"},
+    {"name": "GCC, GNU Binutils", "by": "the Free Software Foundation and contributors", "role": "the compiler, assembler and linker inside amiga-gcc", "url": "https://gcc.gnu.org/"},
+    {"name": "vbcc", "by": "Volker Barthelmann, Frank Wille", "role": "the other C compiler (TOOLCHAIN=vbcc, Linux), startup code and C library", "url": "http://www.compilers.de/vbcc.html"},
     {"name": "vasm, vlink", "by": "Frank Wille, Volker Barthelmann", "role": "the assembler and the linker", "url": "http://sun.hasenbraten.de/vasm/"},
     {"name": "NDK 3.2", "by": "Hyperion Entertainment and the AmigaOS 3.2 team", "role": "the OS headers and Autodocs", "url": "https://aminet.net/package/dev/misc/NDK3.2"},
     {"name": "FS-UAE", "by": "Frode Solheim", "role": "the emulator", "url": "https://fs-uae.net/"},
@@ -46,9 +48,10 @@
   ],
   "setup": {
     "linux": "tools/setup-linux.sh",
-    "macos": null,
+    "macos": "tools/setup-macos.sh",
     "parts": [
       "vbcc",
+      "amiga-gcc",
       "ndk",
       "fs-uae",
       "fujinet-pc"
