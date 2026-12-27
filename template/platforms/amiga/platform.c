@@ -40,26 +40,31 @@ void rp_print(const char *s)
     fflush(stdout);
 }
 
+/* one byte, or 0 when there is none: Read can come back empty at once (seen with AROS) */
+static unsigned char get(void)
+{
+    unsigned char c;
+
+    return Read(in, &c, 1) == 1 ? c : 0;
+}
+
 static unsigned char read_key(void)
 {
-    unsigned char c, next;
+    unsigned char c;
 
-    Read(in, &c, 1);
+    c = get();
     if (c == 0x9B || (c == 27 && WaitForChar(in, 20000))) {    /* CSI, or ESC [ */
-        if (c == 27) {
-            Read(in, &next, 1);
-            if (next != '[')
-                return RP_KEY_ESC;
-        }
-        Read(in, &c, 1);
+        if (c == 27 && get() != '[')
+            return RP_KEY_ESC;
+        c = get();
         switch (c) {
         case 'A': return RP_KEY_UP;
         case 'B': return RP_KEY_DOWN;
         case 'C': return RP_KEY_RIGHT;
         case 'D': return RP_KEY_LEFT;
         }
-        while (c < 0x40 || c > 0x7E)    /* skip the rest of other sequences (F keys, Help) */
-            Read(in, &c, 1);
+        while (c != 0 && (c < 0x40 || c > 0x7E))    /* skip the rest of other sequences (F keys, Help) */
+            c = get();
         return RP_KEY_NONE;
     }
     switch (c) {
@@ -89,7 +94,7 @@ unsigned char rp_wait_key(void)
     unsigned char k;
 
     do
-        k = read_key();
+        k = WaitForChar(in, 200000) ? read_key() : RP_KEY_NONE;    /* waits without using the CPU */
     while (k == RP_KEY_NONE);
     return k;
 }
