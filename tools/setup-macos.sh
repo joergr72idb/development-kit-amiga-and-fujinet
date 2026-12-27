@@ -33,9 +33,14 @@ JOBS="$(sysctl -n hw.ncpu)"
 # as tested 2026-12-17
 NDK_URL=https://aminet.net/dev/misc/NDK3.2.lha
 NDK_SHA256=96cabd4ad683dced632e147bf86dee0f50dcb1254386216c25c362916a6409bb
-AMIGAGCC_REV=5515030             # codeberg.org/bebbo/amiga-gcc (2026-12-23)
-AMIGAGCC_PIN="gcc:850ebd2bb binutils:80e240c86 libnix:f4d6b51a3 sfdc:691a24306 fd2sfd:7b73220f9 \
-amiga-netinclude:d35115bcc fd2pragma:8c0f352c3"   # its modules (branches in its default-repos)
+AMIGAGCC_REV=55150304a6f36208f6ebeb1e8da7bcc4a6ca0cc0      # codeberg.org/bebbo/amiga-gcc (2026-12-23)
+AMIGAGCC_PIN="gcc:850ebd2bb9b64f1e57f5439b89ff0d8e0c4fab98 \
+binutils:80e240c86780ce6ebdefafc5fe6321dd50e68a72 \
+libnix:f4d6b51a3b5bfe1f9630804c99232ce2dc5b0b4f \
+sfdc:691a24306a3d1cdbe2e3358871baadbd53fe3ada \
+fd2sfd:7b73220f99b9bbb94152e8bd673f0f134ad90e11 \
+amiga-netinclude:d35115bcc26af172e50f7d7be7c08bb52cce0b0e \
+fd2pragma:8c0f352c348a3252f84170eab737919372562e82"   # its modules, full commit ids (fetched without their history)
 ZLIB_URL=https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.xz  # amiga-gcc's zlib.net link is gone
 FSUAE_VER=3.1.66
 FSUAE_URL=https://github.com/FrodeSolheim/fs-uae/releases/download/v$FSUAE_VER/fs-uae-$FSUAE_VER.tar.xz
@@ -47,6 +52,17 @@ step() { echo "==> $1 (log: build/logs/$2.log)"; }
 fetch() {  # fetch <url> <file>: once, into src/dl
     [ -s "$DL/$2" ] || { curl -sfL -o "$DL/$2.part" "$1" && mv -f "$DL/$2.part" "$DL/$2"; } || true
     [ -s "$DL/$2" ] || { echo "download failed: $1"; exit 1; }
+}
+git_at() {  # git_at <folder> <url> <full commit id>: that commit without its history (GCC's is 1.3 GB)
+    [ -d "$1/.git" ] || git init -q "$1"
+    git -C "$1" remote get-url origin >/dev/null 2>&1 || git -C "$1" remote add origin "$2"
+    for wait in 5 20 60 0; do         # the servers answer 502/504 now and then
+        git -C "$1" cat-file -e "$3^{commit}" 2>/dev/null && break
+        git -C "$1" fetch -q --depth 1 "$2" "$3" && break
+        [ "$wait" = 0 ] && { echo "download failed: $2 - try again later, what is there is kept"; exit 1; }
+        echo "download failed: $2 - again in $wait s"; sleep "$wait"
+    done
+    git -C "$1" checkout -q --detach "$3"
 }
 sha() {  # sha <file> <sha256> strict|warn
     got=$(shasum -a 256 "$DL/$1" | cut -d' ' -f1)
@@ -67,16 +83,12 @@ prereqs() {
 setup_amiga_gcc() {
     step "amiga-gcc (about 15 minutes)" amiga-gcc
     A="$SRC/amiga-gcc"
-    [ -d "$A/.git" ] || git clone -q https://codeberg.org/bebbo/amiga-gcc.git "$A"
-    git -C "$A" fetch -q origin && git -C "$A" checkout -q "$AMIGAGCC_REV"
+    git_at "$A" https://codeberg.org/bebbo/amiga-gcc.git "$AMIGAGCC_REV"
     [ -f "$A/.repos" ] || cp "$A/default-repos" "$A/.repos"
     mkdir -p "$A/projects" "$A/download"
     for p in $AMIGAGCC_PIN; do       # its modules at the tested commits (it would clone branch heads)
         m=${p%%:*}; rev=${p#*:}
-        url=$(awk -v m="$m" '$1 == m {print $2}' "$A/.repos"); br=$(awk -v m="$m" '$1 == m {print $3}' "$A/.repos")
-        [ -d "$A/projects/$m/.git" ] || git clone -q -b "$br" "$url" "$A/projects/$m"
-        git -C "$A/projects/$m" cat-file -e "$rev^{commit}" 2>/dev/null || git -C "$A/projects/$m" fetch -q origin "$br"
-        git -C "$A/projects/$m" checkout -q "$rev"
+        git_at "$A/projects/$m" "$(awk -v m="$m" '$1 == m {print $2}' "$A/.repos")" "$rev"
     done
     cp "$DL/NDK3.2.lha" "$A/download/NDK3.2.lha"     # the same archive (setup_ndk checked it)
     [ -s "$A/download/zlib-1.3.2.tar.xz" ] || curl -sfL -o "$A/download/zlib-1.3.2.tar.xz" "$ZLIB_URL"

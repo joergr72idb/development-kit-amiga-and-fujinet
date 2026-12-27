@@ -31,8 +31,11 @@ make check                  # "the kit is ready"
 make versions               # what is built here, one line per part (for bug reports)
 ```
 
-`tools/setup-linux.sh amiga-gcc` (optional, about 15 minutes) builds the GNU compiler too; from then on
-`make` uses it (`make TOOLCHAIN=vbcc` still takes vbcc). It is made and tested on macOS, not yet on Linux.
+`tools/setup-linux.sh amiga-gcc` (optional, about 20 minutes, 2 GB in `src/`) builds the GNU compiler too, the
+same one as on macOS; from then on `make` uses it (`make TOOLCHAIN=vbcc` still takes vbcc). Tested on
+Linux 2026-12-27: the sample, Retro Weather, a demo and the Quest of the Four client, built with it, run in
+FS-UAE. Its programs are about 3 KB larger than vbcc's. After switching the compiler
+run `make clean` in your project: `make` does not notice the switch.
 
 ### macOS
 
