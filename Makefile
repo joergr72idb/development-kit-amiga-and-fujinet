@@ -1,4 +1,4 @@
-# Amiga development kit: vbcc + NDK 3.2, FS-UAE with AROS's free Kickstart replacement, FujiNet
+# Amiga development kit: GCC (or vbcc) + NDK 3.2, FS-UAE with AROS's free Kickstart replacement, FujiNet
 # over the serial port (FujiBus to FujiNet-PC, RS232 build). Setup: tools/setup-linux.sh
 #
 #   make                        build/hello (samples/hello.c: text, then an HTTP GET through FujiNet)
@@ -29,11 +29,11 @@ SETUP   := tools/setup-$(if $(DARWIN),macos,linux).sh
 APT     := $(if $(DARWIN),brew install,sudo apt install)
 K       := $(abspath .)
 # The compiler: GCC (bebbo's amiga-gcc: GCC 6.5, binutils with AmigaOS hunks, libnix, NDK 3.2 headers)
-# when opt/amiga-gcc is there, else vbcc. TOOLCHAIN=vbcc|gcc picks one.
+# is the default; vbcc when only opt/vbcc is there. TOOLCHAIN=vbcc|gcc picks one.
 AMIGAGCC := $(K)/opt/amiga-gcc
 VBCC    := $(K)/opt/vbcc
 NDK     := $(K)/opt/ndk/Include_H
-TOOLCHAIN ?= $(if $(wildcard $(AMIGAGCC)/bin/m68k-amigaos-gcc),gcc,vbcc)
+TOOLCHAIN ?= $(if $(wildcard $(AMIGAGCC)/bin/m68k-amigaos-gcc),gcc,$(if $(wildcard $(VBCC)/bin/vc),vbcc,gcc))
 export VBCC
 ifeq ($(TOOLCHAIN),gcc)
 CC      := $(AMIGAGCC)/bin/m68k-amigaos-gcc
@@ -111,7 +111,7 @@ versions:
 check:
 	@ok=1; \
 	need() { if [ -e "$$1" ]; then printf 'ok        %s\n' "$$2"; else printf 'MISSING   %s - %s\n' "$$2" "$$3"; ok=0; fi; }; \
-	$(if $(filter gcc,$(TOOLCHAIN)),need '$(AMIGAGCC)/bin/m68k-amigaos-gcc' 'amiga-gcc (GCC 6.5, binutils, libnix, NDK 3.2)' '$(SETUP) amiga-gcc',need '$(VBCC)/bin/vc' 'vbcc (vc, vbccm68k, vasm, vlink)' '$(SETUP) vbcc'); \
+	$(if $(filter gcc,$(TOOLCHAIN)),need '$(AMIGAGCC)/.kit-done' 'amiga-gcc (GCC 6.5, binutils, libnix, NDK 3.2)' '$(SETUP) amiga-gcc',need '$(VBCC)/bin/vc' 'vbcc (vc, vbccm68k, vasm, vlink)' '$(SETUP) vbcc'); \
 	need '$(NDK)/exec/types.h' 'NDK 3.2 headers' '$(SETUP) ndk'; \
 	need '$(K)/opt/fs-uae/bin/fs-uae' 'FS-UAE (with the make shot patch, AROS ROM)' '$(SETUP) fs-uae'; \
 	need '$(K)/build/fujinet-pc/fujinet' 'FujiNet-PC (RS232)' '$(SETUP) fujinet-pc'; \

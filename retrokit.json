@@ -14,7 +14,7 @@
   "languages": [
     {
       "id": "c",
-      "tool": "GCC 6.5 (amiga-gcc: m68k-amigaos-gcc -noixemul, libnix, NDK 3.2 headers) when opt/amiga-gcc is set up, else vbcc (vc +aos68k) with NDK 3.2 headers, vasm, vlink; TOOLCHAIN=gcc|vbcc"
+      "tool": "GCC 6.5 (amiga-gcc: m68k-amigaos-gcc -noixemul, libnix, NDK 3.2 headers) by default; optional vbcc (vc +aos68k) with NDK 3.2 headers, vasm, vlink; TOOLCHAIN=gcc|vbcc"
     }
   ],
   "network": {
@@ -50,11 +50,11 @@
     "linux": "tools/setup-linux.sh",
     "macos": "tools/setup-macos.sh",
     "parts": [
-      "vbcc",
-      "amiga-gcc",
       "ndk",
+      "amiga-gcc",
       "fs-uae",
-      "fujinet-pc"
+      "fujinet-pc",
+      "vbcc"
     ],
     "system_tools": []
   },

@@ -17,10 +17,10 @@ DEV     ?= $(firstword $(wildcard $(TOP)/devkits/$(KIT) $(abspath $(TOP)/../$(KI
 ifeq ($(DEV),)
 $(error the Amiga kit $(KIT) is neither in $(TOP)/devkits/ nor next to $(TOP): make DEV=/path/to/kit)
 endif
-# the kit's compiler: amiga-gcc when it is there, else vbcc (TOOLCHAIN=gcc|vbcc picks one)
+# the kit's compiler: amiga-gcc; vbcc when only that is set up (TOOLCHAIN=gcc|vbcc picks one)
 AMIGAGCC := $(DEV)/opt/amiga-gcc
 VBCC    := $(DEV)/opt/vbcc
-TOOLCHAIN ?= $(if $(wildcard $(AMIGAGCC)/bin/m68k-amigaos-gcc),gcc,vbcc)
+TOOLCHAIN ?= $(if $(wildcard $(AMIGAGCC)/bin/m68k-amigaos-gcc),gcc,$(if $(wildcard $(VBCC)/bin/vc),vbcc,gcc))
 export VBCC
 export PATH := $(VBCC)/bin:$(PATH)
 SHOT_MS ?= 30000

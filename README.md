@@ -11,7 +11,7 @@ Amiga programs are built and tested the same way as on the other machines.
 
 | Part | What |
 |---|---|
-| Compiler | GCC 6.5 from [amiga-gcc](https://codeberg.org/bebbo/amiga-gcc) (`m68k-amigaos-gcc -noixemul`: binutils with AmigaOS hunks, libnix, NDK 3.2 headers), or vbcc (`vc +aos68k`) with vasm and vlink; `TOOLCHAIN=gcc` or `vbcc` picks one, default GCC when it is set up |
+| Compiler | GCC 6.5 from [amiga-gcc](https://codeberg.org/bebbo/amiga-gcc) (`m68k-amigaos-gcc -noixemul`: binutils with AmigaOS hunks, libnix, NDK 3.2 headers), or vbcc (`vc +aos68k`) with vasm and vlink; `TOOLCHAIN=gcc` or `vbcc` picks one, default GCC (vbcc when only that is set up) |
 | Emulator | FS-UAE 3.1.66, built by the kit, with a small patch for `make shot` |
 | Kickstart | AROS's free Kickstart replacement (comes with FS-UAE); your own with `KICKSTART=` |
 | Network | **FujiNet on the serial port**: FujiBus (SLIP-framed packets) to fujinet-firmware's RS232 build. In the emulator that is FujiNet-PC on a virtual serial cable; on a real Amiga it will be an RS232 FujiNet |
@@ -26,16 +26,19 @@ Amiga programs are built and tested the same way as on the other machines.
 ## Setup (Linux, Debian 13 tested)
 
 ```sh
-tools/setup-linux.sh        # vbcc, NDK 3.2, FS-UAE (about 5 minutes), FujiNet-PC
+tools/setup-linux.sh        # NDK 3.2, amiga-gcc (~20 min), FS-UAE (~5 min), FujiNet-PC
 make check                  # "the kit is ready"
 make versions               # what is built here, one line per part (for bug reports)
 ```
 
-`tools/setup-linux.sh amiga-gcc` (optional, about 20 minutes, 2 GB in `src/`) builds the GNU compiler too, the
-same one as on macOS; from then on `make` uses it (`make TOOLCHAIN=vbcc` still takes vbcc). Tested on
-Linux 2026-12-27: the sample, Retro Weather, a demo and the Quest of the Four client, built with it, run in
-FS-UAE. Its programs are about 3 KB larger than vbcc's. After switching the compiler
-run `make clean` in your project: `make` does not notice the switch.
+The compiler is GCC, the same one as on macOS (2 GB in `src/` while it is built; `src/amiga-gcc` can be
+deleted afterwards). Tested on Linux 2026-12-27: the sample, Retro Weather, a demo and the Quest of the
+Four client, built with it, run in FS-UAE.
+
+**vbcc** is optional on Linux: `tools/setup-linux.sh vbcc` (a small download), then `make TOOLCHAIN=vbcc`.
+Its programs are about 3 KB smaller. A kit that was set up with vbcc only keeps using it until
+`tools/setup-linux.sh` has built GCC. After switching the compiler run `make clean` in your project:
+`make` does not notice the switch.
 
 ### macOS
 
@@ -224,8 +227,8 @@ byte away).
 
 | Path | What |
 |---|---|
-| `tools/setup-linux.sh` | the setup (parts: vbcc ndk fs-uae fujinet-pc) |
-| `tools/setup-macos.sh` | the same on macOS, with amiga-gcc instead of vbcc (see Setup) |
+| `tools/setup-linux.sh` | the setup (parts: ndk amiga-gcc fs-uae fujinet-pc, optional vbcc) |
+| `tools/setup-macos.sh` | the same on macOS, without vbcc (see Setup) |
 | `tools/amiga-gcc-kit.mk` | the kit's additions to amiga-gcc's Makefile (system zlib, build order) |
 | `tools/amirun.sh` | `make run` / `make shot`: drive DH0:, ptybridge, FujiNet-PC, test web server, FS-UAE |
 | `tools/ptybridge.py`, `tools/fujinet-pc.sh` | virtual serial cable and FujiNet-PC |

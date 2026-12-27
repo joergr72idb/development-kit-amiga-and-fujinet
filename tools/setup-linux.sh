@@ -1,15 +1,16 @@
 #!/bin/sh
 # Sets up the Amiga kit in opt/ (downloads in src/dl, logs in build/logs/). Linux (Debian/Ubuntu x86_64).
 #   tools/setup-linux.sh                       everything that is missing
-#   tools/setup-linux.sh fs-uae vbcc ...       (re)do only the named parts: vbcc ndk fs-uae fujinet-pc
-#   tools/setup-linux.sh amiga-gcc             optional: the GNU compiler instead of vbcc (see below)
+#   tools/setup-linux.sh fs-uae vbcc ...       (re)do only the named parts: ndk amiga-gcc fs-uae fujinet-pc
+#   tools/setup-linux.sh vbcc                  optional: the other C compiler (make TOOLCHAIN=vbcc)
 #
-#   vbcc        Volker Barthelmann's C compiler with vasm and vlink, the multi-target binary archive
-#               for Linux x64 (its m68k-amigaos target: startup code, C library, amiga.lib)
-#   amiga-gcc   optional, not in the default run yet (tested on macOS 2026-12-26, on Linux 2026-12-27):
-#               Stefan "Bebbo" Franke's amiga-gcc - GCC 6.5, binutils 2.47 with AmigaOS hunks, libnix,
-#               NDK 3.2 headers, pinned. When opt/amiga-gcc is there the Makefile uses it (TOOLCHAIN=vbcc:
-#               the old compiler). tools/amiga-gcc-kit.mk adds the build order its Makefile lacks.
+#   amiga-gcc   the C compiler, the same as on macOS: Stefan "Bebbo" Franke's amiga-gcc
+#               (codeberg.org/bebbo/amiga-gcc) - GCC 6.5, binutils 2.47 with AmigaOS hunks, libnix,
+#               NDK 3.2 headers, all pinned (about 20 minutes). tools/amiga-gcc-kit.mk adds the
+#               build order its Makefile lacks.
+#   vbcc        optional, not in the default run: Volker Barthelmann's C compiler with vasm and vlink,
+#               the multi-target binary archive for Linux x64 (its m68k-amigaos target: startup code,
+#               C library, amiga.lib)
 #   ndk         Hyperion's NDK 3.2 (Aminet dev/misc/NDK3.2): the OS headers (exec/, devices/, ...)
 #   fs-uae      FS-UAE 3.1.66 built from its release tarball, with the kit's patch for make shot
 #               (patches/fs-uae-kit.patch). Comes with AROS's free Kickstart replacement.
@@ -84,10 +85,12 @@ sha() {  # sha <file> <sha256> strict|warn
     fi
 }
 
-prereqs() {
+GCC_PKGS="git make wget lhasa libgmp-dev libmpfr-dev libmpc-dev flex bison gettext texinfo \
+libncurses-dev autoconf rsync libreadline-dev zlib1g-dev"
+prereqs() {  # prereqs [more packages]: all missing ones in one apt line
     apt_need build-essential curl pkg-config 7zip python3-pil \
         libsdl2-dev libglib2.0-dev libopenal-dev libpng-dev libsamplerate0-dev libxi-dev \
-        zlib1g-dev libgl-dev gettext
+        zlib1g-dev libgl-dev gettext "$@"
 }
 
 setup_vbcc() {
@@ -101,8 +104,6 @@ setup_vbcc() {
 
 setup_amiga_gcc() {
     step "amiga-gcc (about 20 minutes, 2 GB in src/)" amiga-gcc
-    apt_need git make wget lhasa libgmp-dev libmpfr-dev libmpc-dev flex bison gettext texinfo \
-        libncurses-dev autoconf rsync libreadline-dev zlib1g-dev
     [ -e "$DL/NDK3.2.lha" ] || setup_ndk
     A="$SRC/amiga-gcc"
     git_at "$A" https://codeberg.org/bebbo/amiga-gcc.git "$AMIGAGCC_REV"
@@ -153,8 +154,11 @@ need() {  # need <part> <file that shows it is there>: always when named, else o
     [ -n "$NAMED" ] || [ ! -e "$2" ]
 }
 NAMED="$*"
-prereqs
-for p in ${NAMED:-vbcc ndk fs-uae fujinet-pc}; do
+PARTS="${NAMED:-ndk amiga-gcc fs-uae fujinet-pc}"
+more=""
+case " $PARTS " in *" amiga-gcc "*) if need amiga-gcc "$OPT/amiga-gcc/.kit-done"; then more="$GCC_PKGS"; fi ;; esac
+prereqs $more
+for p in $PARTS; do
     case "$p" in
         vbcc)       if need vbcc "$OPT/vbcc/bin/vc"; then setup_vbcc; fi ;;
         amiga-gcc)  if need amiga-gcc "$OPT/amiga-gcc/.kit-done"; then setup_amiga_gcc; fi ;;

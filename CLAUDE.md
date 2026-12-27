@@ -32,13 +32,15 @@
   2026-11 - do not look for mirrors, and never build amiga-gcc's vasm/vlink/vbcc targets: its vasm is a mirror).
 - GNU toolchain (user's decision 2026-12-26, like the QL kit's switch to GNU as): amiga-gcc from
   codeberg.org/bebbo/amiga-gcc (bebbo left GitHub), modules pinned in AMIGAGCC_PIN. Makefile + template:
-  TOOLCHAIN = gcc when opt/amiga-gcc/bin/m68k-amigaos-gcc exists, else vbcc; GCC flags `-noixemul -m68000
+  TOOLCHAIN = gcc, vbcc only when opt/vbcc is there and opt/amiga-gcc is not; GCC flags `-noixemul -m68000
   -O1 -Wall`, no -lamiga (libnix links it). On macOS amiga6 (GCC 6.5) needs CC=gcc-12 (clang: fibonacci_heap.h
   error), coreutils' sha256sum first on PATH, gmake + brew bash. tools/amiga-gcc-kit.mk: --with-system-zlib,
   `target-headers` (sys-include + libnix headers first), `kit-libnix`/`kit-libgcc` (its LIBAMIGA prerequisite
   rebuilds libz/libpng from source, and libpng's configure needs libnix: a loop - the kit copies lib/ as is).
-  Linux: `setup-linux.sh amiga-gcc` exists but is untested and not in the default run. Projects built
+  Linux: in the default run since 2026-12-27 (user's decision), vbcc is the optional part. Projects built
   with the kit take the same TOOLCHAIN switch in their Makefiles (e.g. quest-of-the-four/clients/amiga).
+- AmigaDOS Read on the raw console can return 0 at once (AROS, 2026-12-28): always check its result. The template
+  used the unset byte as a key: fine by luck with vbcc, endless keys with GCC.
 - Headless FS-UAE on macOS: no offscreen driver (FS-UAE needs OpenGL: "[GLAD] Failed to initialize OpenGL
   context") - amirun.sh writes `window_hidden = 1` instead (HIDDEN_VIDEO empty). Tested: make shot.
 - Never sudo. Never download or commit Kickstart ROMs: the user brings one (`KICKSTART=`), AROS is
