@@ -5,7 +5,7 @@
   "name": "Commodore Amiga",
   "cpu": "68000",
   "screen": {
-    "columns": 77,
+    "columns": 76,
     "rows": 29,
     "other_modes": [
       "the AmigaDOS console window of the boot shell (8x8 font)"
