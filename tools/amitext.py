@@ -8,7 +8,8 @@ reports it (tools/fontdump.c, make font: tools/aros-font.txt is AROS's 8x8 font)
 the screenshot is compared with the font's characters. FS-UAE's frame shows a high-resolution
 screen 1:1 across and doubles every line, so a cell is 8x16 pixels there; the scale comes from the
 frame size. The cell grid's offset is searched: the one with the most exact matches wins. "Ink" is
-any dark pixel (the console's pen 1, black on AROS's grey). Cells that match nothing well enough
+any dark pixel (the console's pen 1, black on AROS's grey); on a dark screen (most pixels are dark: the
+own screen of make new's projects) any light one. Cells that match nothing well enough
 come out as blanks.
 """
 import sys
@@ -39,15 +40,16 @@ def load_font(path):
 
 
 def ink_rows(img):
-    """per pixel row, an int with bit (width-1-x) set where the pixel is dark"""
+    """per pixel row, an int with bit (width-1-x) set where the pixel is dark (dark screen: light)"""
     g = img.convert("L")
     w, h = g.size
     px = g.load()
+    dark_screen = sum(g.histogram()[:80]) * 2 > w * h
     rows = []
     for y in range(h):
         v = 0
         for x in range(w):
-            v = (v << 1) | (1 if px[x, y] < 80 else 0)
+            v = (v << 1) | (px[x, y] < 80) ^ dark_screen
         rows.append(v)
     return w, h, rows
 

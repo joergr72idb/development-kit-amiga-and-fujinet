@@ -53,3 +53,6 @@
 - English everywhere. Commits as joergr72idb with the GitHub noreply address, ending with the
   Co-Authored-By line. Push only when asked.
 - `make new` (2026-12-22): `template/core/` is a copy of the Retro Workbench's `template/core/` (its `tools/sync-template.sh` writes it, its unit test checks it): change it there, not here. `template/platforms/*/` is this kit's own.
+- `make new` layer, colours/own characters/sound (2026-12-28, from the example game Solder Bugs): `rp_colour`,
+  `rp_shape`, `rp_tone`. Test: the workbench's `platform/test/show.c` (and `layer.c`) as core/main.c. Own screen, CPU-drawn text;
+  amitext.py reads light text when most of the picture is dark.
