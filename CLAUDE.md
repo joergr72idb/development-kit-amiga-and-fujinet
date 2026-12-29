@@ -51,7 +51,8 @@
 - Never sudo. Never download or commit Kickstart ROMs: the user brings one (`KICKSTART=`), AROS is
   the fallback.
 - The reference library (`../reference`) was not on this computer when the kit was made; the serial
-  facts come from the NDK's Autodocs (serial.doc), hardware/custom.h and FS-UAE's source.
+  facts come from the NDK's Autodocs (serial.doc), hardware/custom.h and FS-UAE's source. Since 2026-12-29 it has the Amiga
+  Hardware Reference Manual and the RKM Devices: `cd ../reference && _tools/find.sh PATTERN amiga` (68000: `cpu`); name book + PDF page.
 - The GitHub repo is PUBLIC since 2026-12-19 (user's decision); collaborator JuergenLeber.
   lib/fujinet, ptybridge.py, fujinet-pc.sh are GPL-3.0. Public text never names the user's
   unreleased FujiNet ports for other machines or private repos; keep the "Made with AI" note.
