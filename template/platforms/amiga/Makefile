@@ -52,6 +52,13 @@ all: $(PROG)
 $(PROG): $(CORE) platform.c $(HDRS)
 	mkdir -p build
 	$(CC) $(CFLAGS) -o $@ $(CORE) platform.c $(NET) $(LDLIBS)
+ifeq ($(TOOLCHAIN),gcc)
+	# which C line is where, for the Retro Workbench's inspector; the program is the same without it
+	@mkdir -p build/lines.d
+	@for c in $(CORE) platform.c; do $(CC) $(CFLAGS) -g -c -o build/lines.d/$$(basename $$c .c).o $$c 2> /dev/null; done; \
+	 python3 -I $(DEV)/tools/clines.py amiga build/$(NAME).lines $(AMIGAGCC)/bin/m68k-amigaos- $@ \
+	   $(foreach c,$(CORE) platform.c,$(c)=build/lines.d/$(basename $(notdir $(c))).o) || true
+endif
 
 run: $(PROG)
 	$(MAKE) -C $(DEV) run PROGRAM=$(CURDIR)/$(PROG)

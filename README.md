@@ -170,6 +170,10 @@ the project folder; from anywhere else: `make DEV=/path/to/this/kit`.
 The program is `build/NAME`. It opens a screen of its own (Kickstart 2.0 or newer), because the shell
 window's console is too slow for games, waits for a key at the end and goes back to the shell.
 
+`build/NAME.lines` (since 2026-12-29) says which C line every address of the program belongs to: the Retro Workbench's
+inspector shows the line at every Pause. `tools/clines.py` writes it at every build, with GCC (not vbcc); each source is compiled once more with `-g` for it;
+the program itself is the same without it.
+
 ## How FujiBus reaches the serial port
 
 `lib/fujinet/fujibus.c` is the FujiBus packet code from my FujiNet port work on other
