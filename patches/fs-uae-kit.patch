@@ -41,78 +41,9 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
      // g_fs_emu_screenshot is set to 1 when screenshot command is executed
      // (keyboard shortcut), but screenshot is saved here, as soon as possible.
  
---- a/src/fs-uae/main.c
-+++ b/src/fs-uae/main.c
-@@ -326,6 +326,8 @@
-     fs_emu_msleep(5);
- }
- 
-+#include "kitctl.c"
-+
- static void event_handler(int line)
- {
-     // printf("%d\n", line);
-@@ -346,6 +348,7 @@
-     //printf("event_handler frame=%d\n", frame);
- 
-     fs_uae_record_frame(g_fs_uae_frame);
-+    kit_frame();
- 
-     /*
-     int64_t t = fs_emu_monotonic_time();
---- a/src/od-fs/libamiga.cpp
-+++ b/src/od-fs/libamiga.cpp
-@@ -691,3 +691,33 @@
-     return TRUE;
- }
- 
-+
-+/* development-kit-amiga-and-fujinet: memory and registers for the kit's control socket
-+   (src/fs-uae/kitctl.c). Called from the emulation thread between frames. */
-+#include "newcpu.h"
-+
-+int amiga_kit_peek(uint32_t addr)
-+{
-+    if (!valid_address(addr, 1))
-+        return -1;
-+    return get_byte(addr) & 0xff;
-+}
-+
-+int amiga_kit_poke(uint32_t addr, int value)
-+{
-+    if (!valid_address(addr, 1))
-+        return -1;
-+    put_byte(addr, value & 0xff);
-+    return 0;
-+}
-+
-+void amiga_kit_regs(uint32_t *r)
-+{
-+    for (int i = 0; i < 16; i++)
-+        r[i] = regs.regs[i];
-+    MakeSR();
-+    r[16] = m68k_getpc();
-+    r[17] = regs.sr;
-+    r[18] = regs.usp;
-+    r[19] = regs.isp;
-+}
---- a/src/od-fs/include/uae/uae.h
-+++ b/src/od-fs/include/uae/uae.h
-@@ -228,6 +228,11 @@
- 
- int amiga_send_input_event(int input_event, int state);
- 
-+/* development-kit-amiga-and-fujinet: memory and registers for the kit's control socket */
-+int amiga_kit_peek(uint32_t addr);
-+int amiga_kit_poke(uint32_t addr, int value);
-+void amiga_kit_regs(uint32_t *r);
-+
- void amiga_write_config(const char *path);
- 
- void amiga_add_key_dir(const char *path);
 --- a/src/fs-uae/kitctl.c
 +++ b/src/fs-uae/kitctl.c
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,427 @@
 +/* kitctl.c - the Amiga kit's control of FS-UAE (development-kit-amiga-and-fujinet,
 + * patches/fs-uae-kit.patch). Included by main.c; runs in the emulation thread, once per frame.
 + *
@@ -124,7 +55,11 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 + * Control socket: FSUAE_MCP = path of a Unix socket (one client at a time). Line commands, the
 + * answer is "ok" or "err TEXT", then lines, then ".":
 + *     status | regs | peek ADDR LEN | poke ADDR HEXBYTES | keys STEPS | shot PATH
-+ *     pause | resume | step N | reset [hard] | quit
++ *     pause | resume | step N (frames) | reset [hard] | quit
++ *     break add ADDR | break remove ADDR | break clear | break list
++ *     go run|step|over|out     from a stop: on, one instruction, over a call, out of the subroutine
++ * Breakpoints and steps stop between two instructions, inside a frame (libamiga.cpp, newcpu.cpp);
++ * when the client goes away they are cleared, and an Amiga standing at one runs on.
 + * ADDR in hex. peek/poke refuse the custom chips and CIAs (D80000-DFFFFF, BF0000-BFFFFF): reading
 + * their registers changes them (SERDATR gives away the received byte, for one).
 + */
@@ -153,6 +88,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +static kit_step *kit_q;
 +static int kit_qn, kit_qcap, kit_qpos, kit_wait_left;
 +static int kit_paused, kit_step_left = -1;
++static int kit_why;             /* why it stands: KIT_WHY_..., for the debugger's tools */
 +static int kit_srv = -1, kit_cli = -1;
 +static char kit_in[8192];
 +static int kit_inn;
@@ -238,6 +174,18 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    return v;
 +}
 +
++/* stand still at the next instruction: here, in the middle of a frame, the CPU may be inside one */
++static void kit_halt(void)
++{
++    amiga_kit_go(KIT_HERE);
++}
++
++static void kit_go_on(void)
++{
++    kit_paused = 0;
++    kit_why = KIT_WHY_NONE;
++}
++
 +static int kit_io_area(unsigned long a)
 +{
 +    return (a >= 0xD80000 && a <= 0xDFFFFF) || (a >= 0xBF0000 && a <= 0xBFFFFF);
@@ -273,8 +221,9 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    if (argc == 0) {
 +        g_string_append(kit_out, "err empty\n");
 +    } else if (!strcmp(argv[0], "status")) {
-+        g_string_append_printf(kit_out, "ok\nframe %d\npaused %d\nqueue %d\nshot %d\n",
-+                               g_fs_uae_frame, kit_paused, kit_qn - kit_qpos, g_kit_shot_req);
++        g_string_append_printf(kit_out, "ok\nframe %d\npaused %d\nqueue %d\nshot %d\nwhy %d\ngoing %d\n",
++                               g_fs_uae_frame, kit_paused, kit_qn - kit_qpos, g_kit_shot_req,
++                               kit_why, amiga_kit_going());
 +    } else if (!strcmp(argv[0], "regs")) {
 +        uint32_t r[20];
 +        static const char *names[20] = { "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
@@ -332,17 +281,55 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +            g_string_append(kit_out, "ok\n");
 +        }
 +    } else if (!strcmp(argv[0], "pause")) {
-+        kit_paused = 1;
++        if (!kit_paused)
++            kit_halt();
 +        kit_step_left = -1;
 +        g_string_append(kit_out, "ok\n");
++    } else if (!strcmp(argv[0], "go") && argc >= 2) {
++        /* go run|step|over|out: from where it stands; status tells when it has stopped */
++        static const char *modes[] = { "run", "step", "over", "out" };
++        int mode = -1;
++        for (int i = 0; i < 4; i++)
++            if (!strcmp(argv[1], modes[i]))
++                mode = i;
++        if (mode < 0) {
++            g_string_append(kit_out, "err go run|step|over|out\n");
++        } else if (!kit_paused) {
++            g_string_append(kit_out, "err the Amiga is running: pause first\n");
++        } else {
++            amiga_kit_go(mode);
++            kit_go_on();
++            g_string_append(kit_out, "ok\n");
++        }
++    } else if (!strcmp(argv[0], "break") && argc >= 2) {
++        uint32_t list[64];
++        int bad = 0;
++        if (!strcmp(argv[1], "clear")) {
++            amiga_kit_break_clear();
++        } else if (argc >= 3 && (!strcmp(argv[1], "add") || !strcmp(argv[1], "remove"))) {
++            unsigned long a = kit_hex(argv[2], &ok);
++            bad = !ok || amiga_kit_break(a, argv[1][0] == 'a') < 0;
++        } else if (strcmp(argv[1], "list")) {
++            bad = 1;
++        }
++        if (bad) {
++            g_string_append(kit_out, "err break add|remove ADDR(hex), clear or list (at most 64)\n");
++        } else {
++            g_string_append(kit_out, "ok\n");
++            int n = amiga_kit_break_list(list, 64);
++            for (int i = 0; i < n; i++)
++                g_string_append_printf(kit_out, "%06x\n", list[i]);
++        }
 +    } else if (!strcmp(argv[0], "resume")) {
-+        kit_paused = 0;
++        amiga_kit_go(KIT_GO);
++        kit_go_on();
 +        kit_step_left = -1;
 +        g_string_append(kit_out, "ok\n");
 +    } else if (!strcmp(argv[0], "step") && argc >= 2) {
 +        int n = atoi(argv[1]);
++        amiga_kit_go(KIT_GO);
 +        kit_step_left = n > 0 ? n : 1;
-+        kit_paused = 0;
++        kit_go_on();
 +        g_string_append(kit_out, "ok\n");
 +    } else if (!strcmp(argv[0], "reset")) {
 +        amiga_reset(argc >= 2 && !strcmp(argv[1], "hard"));
@@ -383,6 +370,12 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +        if (r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
 +            close(kit_cli);
 +            kit_cli = -1;
++            /* nobody is left to go on from a breakpoint: away with them. A pause stays a pause */
++            amiga_kit_break_clear();
++            if (amiga_kit_going() != KIT_HERE)
++                amiga_kit_go(KIT_GO);
++            if (kit_paused && kit_why != KIT_WHY_PAUSE)
++                kit_go_on();
 +            return;
 +        }
 +        if (r < 0)
@@ -405,8 +398,21 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    }
 +}
 +
++/* from the CPU loop, between two instructions: a breakpoint, a step's end, a pause */
++static void kit_stopped(int why)
++{
++    kit_why = why;
++    kit_paused = 1;
++    kit_step_left = -1;
++    while (kit_paused && !fs_emu_is_quitting()) {
++        usleep(500);
++        kit_poll();
++    }
++}
++
 +static void kit_init(void)
 +{
++    amiga_kit_on_stop(kit_stopped);
 +    const char *keys = getenv("FSUAE_KEYS");
 +    const char *mcp = getenv("FSUAE_MCP");
 +
@@ -448,9 +454,15 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +        started = 1;
 +        kit_init();
 +    }
++    /* asked a frame ago, and no instruction since (the CPU is halted): stand here then */
++    if (amiga_kit_going() == KIT_HERE) {
++        amiga_kit_go(KIT_GO);
++        kit_why = KIT_WHY_PAUSE;
++        kit_paused = 1;
++    }
 +    kit_poll();
 +    if (kit_step_left > 0 && --kit_step_left == 0) {
-+        kit_paused = 1;
++        kit_halt();
 +        kit_step_left = -1;
 +    }
 +    while (kit_paused && !fs_emu_is_quitting()) {
@@ -458,4 +470,236 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +        kit_poll();
 +    }
 +    kit_play();
++}
+--- a/src/fs-uae/main.c
++++ b/src/fs-uae/main.c
+@@ -326,6 +326,8 @@
+     fs_emu_msleep(5);
+ }
+ 
++#include "kitctl.c"
++
+ static void event_handler(int line)
+ {
+     // printf("%d\n", line);
+@@ -346,6 +348,7 @@
+     //printf("event_handler frame=%d\n", frame);
+ 
+     fs_uae_record_frame(g_fs_uae_frame);
++    kit_frame();
+ 
+     /*
+     int64_t t = fs_emu_monotonic_time();
+--- a/src/newcpu.cpp
++++ b/src/newcpu.cpp
+@@ -3938,6 +3938,11 @@
+ 
+ 	if (regs.spcflags & SPCFLAG_BRK) {
+ 		unset_special(SPCFLAG_BRK);
++		{	/* the kit's breakpoints and steps (libamiga.cpp) */
++			extern bool amiga_kit_insn(void);
++			if (amiga_kit_insn() && regs.stopped)
++				goto isstopped;
++		}
+ #ifdef DEBUGGER
+ 		if (debugging) {
+ 			debug();
+--- a/src/od-fs/include/uae/uae.h
++++ b/src/od-fs/include/uae/uae.h
+@@ -228,6 +228,19 @@
+ 
+ int amiga_send_input_event(int input_event, int state);
+ 
++/* development-kit-amiga-and-fujinet: memory and registers for the kit's control socket */
++int amiga_kit_peek(uint32_t addr);
++int amiga_kit_poke(uint32_t addr, int value);
++void amiga_kit_regs(uint32_t *r);
++enum { KIT_GO = 0, KIT_STEP, KIT_OVER, KIT_OUT, KIT_HERE };      /* amiga_kit_go; KIT_HERE: the next instruction, wherever */
++enum { KIT_WHY_NONE = 0, KIT_WHY_BREAK, KIT_WHY_STEP, KIT_WHY_PAUSE };
++void amiga_kit_on_stop(void (*stop)(int why));     /* called between two instructions; returns when the CPU goes on */
++int amiga_kit_break(uint32_t addr, int on);        /* number of breakpoints, -1: too many, or there is none */
++void amiga_kit_break_clear(void);
++int amiga_kit_break_list(uint32_t *a, int max);
++void amiga_kit_go(int mode);
++int amiga_kit_going(void);                         /* the mode that is still waiting for its stop */
++
+ void amiga_write_config(const char *path);
+ 
+ void amiga_add_key_dir(const char *path);
+--- a/src/od-fs/libamiga.cpp
++++ b/src/od-fs/libamiga.cpp
+@@ -691,3 +691,174 @@
+     return TRUE;
+ }
+ 
++
++/* development-kit-amiga-and-fujinet: memory and registers for the kit's control socket
++   (src/fs-uae/kitctl.c). Called from the emulation thread between frames. */
++#include "newcpu.h"
++
++int amiga_kit_peek(uint32_t addr)
++{
++    if (!valid_address(addr, 1))
++        return -1;
++    return get_byte(addr) & 0xff;
++}
++
++int amiga_kit_poke(uint32_t addr, int value)
++{
++    if (!valid_address(addr, 1))
++        return -1;
++    put_byte(addr, value & 0xff);
++    return 0;
++}
++
++void amiga_kit_regs(uint32_t *r)
++{
++    for (int i = 0; i < 16; i++)
++        r[i] = regs.regs[i];
++    MakeSR();
++    r[16] = m68k_getpc();
++    r[17] = regs.sr;
++    r[18] = regs.usp;
++    r[19] = regs.isp;
++}
++
++/* ---- the kit's breakpoints and instruction steps ----
++   While there is a breakpoint or a step to do, SPCFLAG_BRK is set after every instruction and
++   do_specialties (newcpu.cpp) asks amiga_kit_insn. Without one it costs nothing.
++   A step belongs to the task it began in: interrupts and other tasks in between run through. */
++#define KIT_BREAKS 64
++static uint32_t kit_breaks[KIT_BREAKS];
++static int kit_nbreaks;
++static int kit_mode;
++static uint32_t kit_target, kit_sp, kit_task;   /* step over: the address behind the call; the stack; ThisTask */
++static bool kit_super;
++static bool kit_returned;                       /* the step's task has just executed a return */
++static void (*kit_on_stop)(int why);
++
++static uint32_t kit_this_task(void)
++{
++    uint32_t eb = get_long(4);                  /* ExecBase, ThisTask at $114 (NDK exec/execbase.h) */
++    return (eb & 1) || !valid_address(eb, 0x118) ? 0 : get_long(eb + 0x114);
++}
++
++static uint16_t kit_op(uint32_t pc)
++{
++    return !(pc & 1) && valid_address(pc, 2) ? get_word(pc) : 0;
++}
++
++static bool kit_is_return(uint16_t op)          /* RTS, RTD, RTR, RTE */
++{
++    return op == 0x4e75 || op == 0x4e74 || op == 0x4e77 || op == 0x4e73;
++}
++
++static bool kit_in_step(void)                   /* the same task, in the same mode */
++{
++    return !!regs.s == kit_super && (kit_super || kit_this_task() == kit_task);
++}
++
++/* the length of a call at pc (BSR, JSR, TRAP), 0: something else */
++static int kit_call_length(uint16_t op)
++{
++    if ((op & 0xff00) == 0x6100)
++        return (op & 0xff) == 0 ? 4 : (op & 0xff) == 0xff && currprefs.cpu_model >= 68020 ? 6 : 2;
++    if ((op & 0xffc0) == 0x4e80) {
++        int mode = (op >> 3) & 7, reg = op & 7;
++        return mode == 2 ? 2 : mode == 7 && reg == 1 ? 6 : 4;
++    }
++    return (op & 0xfff0) == 0x4e40 ? 2 : 0;
++}
++
++static void kit_arm(void)
++{
++    if (kit_nbreaks || kit_mode)
++        set_special(SPCFLAG_BRK);
++}
++
++void amiga_kit_on_stop(void (*stop)(int why))
++{
++    kit_on_stop = stop;
++}
++
++int amiga_kit_break(uint32_t addr, int on)
++{
++    addr &= 0xffffff;
++    for (int i = 0; i < kit_nbreaks; i++) {
++        if (kit_breaks[i] == addr) {
++            if (!on)
++                kit_breaks[i] = kit_breaks[--kit_nbreaks];
++            return kit_nbreaks;
++        }
++    }
++    if (!on || kit_nbreaks == KIT_BREAKS)
++        return -1;
++    kit_breaks[kit_nbreaks++] = addr;
++    kit_arm();
++    return kit_nbreaks;
++}
++
++void amiga_kit_break_clear(void)
++{
++    kit_nbreaks = 0;
++}
++
++int amiga_kit_break_list(uint32_t *a, int max)
++{
++    int n = kit_nbreaks < max ? kit_nbreaks : max;
++    for (int i = 0; i < n; i++)
++        a[i] = kit_breaks[i];
++    return n;
++}
++
++void amiga_kit_go(int mode)
++{
++    uint32_t pc = m68k_getpc() & 0xffffff;
++    uint16_t op = kit_op(pc);
++    kit_super = !!regs.s;
++    kit_task = kit_this_task();
++    kit_sp = regs.regs[15];
++    kit_returned = kit_is_return(op);           /* step out at the RTS itself */
++    if (mode == KIT_OVER) {
++        int n = kit_call_length(op);
++        kit_target = (pc + n) & 0xffffff;
++        if (!n)
++            mode = KIT_STEP;
++    }
++    kit_mode = mode;
++    kit_arm();
++}
++
++int amiga_kit_going(void)
++{
++    return kit_mode;
++}
++
++/* between two instructions; false: nothing to look for */
++extern bool amiga_kit_insn(void);
++bool amiga_kit_insn(void)
++{
++    if (!kit_nbreaks && !kit_mode)
++        return false;
++    uint32_t pc = m68k_getpc() & 0xffffff;
++    int why = KIT_WHY_NONE;
++    if (kit_mode == KIT_HERE) {
++        why = KIT_WHY_PAUSE;
++    } else if (!regs.stopped) {
++        for (int i = 0; i < kit_nbreaks && !why; i++)
++            if (kit_breaks[i] == pc)
++                why = KIT_WHY_BREAK;
++        if (!why && kit_mode && kit_in_step()) {
++            uint32_t sp = regs.regs[15];
++            if (kit_mode == KIT_STEP || (kit_mode == KIT_OVER && pc == kit_target && sp >= kit_sp) ||
++                (kit_mode == KIT_OUT && kit_returned && sp > kit_sp))
++                why = KIT_WHY_STEP;
++            kit_returned = kit_is_return(kit_op(pc));
++        }
++    }
++    if (why) {
++        kit_mode = KIT_GO;
++        if (kit_on_stop)
++            kit_on_stop(why);
++    }
++    kit_arm();
++    return true;
 +}

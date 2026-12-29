@@ -23,6 +23,9 @@
   kitctl.c (in patches/fs-uae-kit.patch, included by main.c, called from event_handler). Event names
   = inputevents.def. MCP: tools/amiga_mcp.py <-> FSUAE_MCP socket build/mcp/amiga.sock (status regs
   peek poke keys shot pause resume step reset quit); libamiga.cpp has amiga_kit_peek/poke/regs.
+  Breakpoints + steps (2026-12-29): libamiga.cpp `amiga_kit_insn`, asked after every instruction through SPCFLAG_BRK
+  (do_specialties, newcpu.cpp) only while a breakpoint or step is set; a step compares ExecBase->ThisTask and the S bit.
+  `pause` stops at an instruction boundary (KIT_HERE), not inside a frame's event. Client gone = breakpoints cleared.
   To change the patch: edit src/fs-uae-3.1.66, rebuild, diff against a fresh tarball.
 - tools/mkadf.py: bootable OFS ADF (own 26-byte boot block, S/Startup-Sequence); ADF=file makes
   amirun boot from it instead of DH0. Tested in FS-UAE with AROS (a demo, 2026-12-17).

@@ -231,10 +231,15 @@ Then the tools are:
 - **Run control:** `pause`, `resume`, `run_frames`, `reset`, `quit`.
 - **Debugging:** `registers`, `read_memory`, `write_memory`, `disassemble`, `tasks` (exec's task
   lists), `libraries` (libraries and devices with versions).
+- **Breakpoints and steps:** `breakpoint` (add, remove, clear, list), `wait_for_stop`, `step` (into, over, out).
+  A step stays in the program's task: interrupts and other tasks run through in between. A breakpoint
+  is an address, and it stops whichever task gets there. The Retro Workbench's inspector uses them for C lines too.
 - **FujiNet:** `serial_log` (the FujiBus bytes on the serial line), `fujinet_log`.
 
 The server talks to a small control module in FS-UAE (`patches/fs-uae-kit.patch`) through the socket
-`build/mcp/amiga.sock`. The module runs between two frames, in the emulation thread. Memory reads
+`build/mcp/amiga.sock`. The module runs between two frames, in the emulation thread; breakpoints and steps stop
+between two instructions, at full speed until then. An FS-UAE built before breakpoints came (2026-12-29) has to be built again
+for them: `tools/setup-linux.sh fs-uae` (macOS: `tools/setup-macos.sh fs-uae`), about 5 minutes. Memory reads
 skip the custom chips and CIAs: reading their registers changes them (SERDATR gives the received
 byte away).
 

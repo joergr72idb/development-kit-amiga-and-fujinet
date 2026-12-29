@@ -4,8 +4,8 @@
 serial port.
 
 An AI agent (Claude Code: the kit's .mcp.json) drives the emulated Amiga and debugs a program in
-it: the screen as a picture and as text, keys and joystick, memory, registers, disassembly, the
-exec tasks and libraries, pause and frame steps, and the FujiBus traffic on the serial line.
+it: the screen as a picture and as text, keys and joystick, memory, registers, disassembly,
+breakpoints and steps, the exec tasks and libraries, pause and frame steps, and the FujiBus traffic on the serial line.
 It talks to the kit's control module inside FS-UAE (patches/fs-uae-kit.patch, kitctl.c) through
 the socket build/mcp/amiga.sock: start FS-UAE first with make mcp [PROGRAM=..] [MCP_HIDDEN=1].
 
@@ -189,6 +189,76 @@ class Session:
                 time.sleep(0.05)
             raise Error("the keys were not all played in time")
 
+    # ---- breakpoints and steps
+    WHY = {"1": "breakpoint", "2": "step", "3": "pause"}
+
+    def state(self, st=None):
+        """where the Amiga stands, or that it runs - as JSON, like the other kits' servers"""
+        st = st or self.kv(self.q("status"))
+        if "why" not in st:
+            raise Error("this FS-UAE has no breakpoints yet: tools/setup-linux.sh fs-uae (macOS: "
+                        "tools/setup-macos.sh fs-uae) builds it again, about 5 minutes")
+        if st["paused"] != "1":
+            return {"state": "running"}
+        r = self.regs()
+        out = {"state": "stopped", "why": self.WHY.get(st["why"], "pause"), "pc": f"${r['pc']:06X}"}
+        try:
+            out["instruction"] = dis(lambda a: self.mem(a, 1)[0] or 0, r["pc"])[0]
+        except Exception:
+            pass
+        return out
+
+    def until_stopped(self, seconds):
+        """the status when it stands, or when the time is over"""
+        end = time.time() + seconds
+        while True:
+            st = self.kv(self.q("status"))
+            if st["paused"] == "1" or time.time() > end:
+                return st
+            time.sleep(0.002)
+
+    def t_breakpoint(self, action="list", addr=None):
+        self.state()
+        if action in ("add", "remove"):
+            a = self.addr(addr)
+            if a & 1:
+                raise Error(f"${a:06X}: 68000 code is at even addresses")
+            if action == "remove" and f"{a:06x}" not in self.q("break list"):
+                raise Error(f"no breakpoint at ${a:06X}")
+            self.q(f"break {action} {a:x}")
+        elif action == "clear":
+            self.q("break clear")
+        elif action != "list":
+            raise Error("action: add, remove, clear or list")
+        return "\n".join(f"breakpoint at ${b.upper()}" for b in self.q("break list")) or "no breakpoints"
+
+    def t_wait_for_stop(self, timeout_ms=10000):
+        self.state()
+        s = self.state(self.until_stopped(int(timeout_ms) / 1000))
+        if s["state"] == "running":
+            s["timeout"] = True
+        return json.dumps(s)
+
+    def t_step(self, count=1, mode="into"):
+        if mode not in ("into", "over", "out"):
+            raise Error("mode: into, over or out")
+        s = self.state()
+        if s["state"] == "running":
+            raise Error("the Amiga is running: pause first, or set a breakpoint and wait_for_stop")
+        end, count = time.time() + 20, max(1, min(int(count), 10000))
+        for n in range(1, count + 1):
+            self.q("go " + ("step" if mode == "into" else mode))
+            st = self.until_stopped(5)
+            if st["paused"] != "1" or st["why"] == "1" or time.time() > end:
+                break
+        s = self.state(st)
+        if s["state"] == "running":
+            s["note"] = ("not there yet (the program waits, or the call takes long): it runs on and stops by "
+                         "itself - wait_for_stop, or pause")
+        if n < count:
+            s["steps"] = n
+        return json.dumps(s)
+
     # ---- tools
     def t_status(self):
         st = self.kv(self.q("status"))
@@ -246,7 +316,12 @@ class Session:
 
     def t_pause(self):
         self.q("pause")
-        return "paused (the emulation stops after the current frame)"
+        end = time.time() + 3
+        while self.kv(self.q("status")).get("paused") != "1":
+            if time.time() > end:
+                raise Error("the Amiga did not stop within 3 s")
+            time.sleep(0.005)
+        return "paused"
 
     def t_resume(self):
         self.q("resume")
@@ -256,8 +331,10 @@ class Session:
         self.q(f"step {int(frames)}")
         end = time.time() + int(frames) / 50 * 3 + 5
         while time.time() < end:
-            if self.kv(self.q("status")).get("paused") == "1":
-                return f"ran {frames} frames, paused - {self.t_status()}"
+            st = self.kv(self.q("status"))
+            if st.get("paused") == "1":
+                done = "stopped at a breakpoint before the end" if st.get("why") == "1" else f"ran {frames} frames, paused"
+                return f"{done} - {self.t_status()}"
             time.sleep(0.02)
         raise Error("the frames did not run in time")
 
@@ -271,7 +348,9 @@ class Session:
             lines.append(f"next: {r['pc']:06X}  {text}")
         except Exception:
             pass
-        return "\n".join(lines) + "\n(the registers between two frames - pause first for a still picture)"
+        if self.kv(self.q("status")).get("paused") != "1":
+            lines.append("(it is running: a snapshot between two frames - pause for a still picture)")
+        return "\n".join(lines)
 
     def t_read_memory(self, addr, length=64):
         a, n = self.addr(addr), max(1, min(int(length), 4096))
@@ -379,10 +458,19 @@ TOOLS = [
              "wait N = frames, wait Nms = milliseconds.",
      {"script": {"type": "string"}, "wait": {"type": "boolean", "description": "until played (true)"}},
      ["script"]),
-    ("pause", "Stop the emulation after the current frame.", {}),
-    ("resume", "Let the paused Amiga run on.", {}),
+    ("pause", "Stop the Amiga at the next instruction.", {}),
+    ("resume", "Let the stopped Amiga run on.", {}),
+    ("breakpoint", "Add, remove, clear or list breakpoints (at most 64): the Amiga stops before the instruction at "
+                   "addr, whichever task runs it. They are gone when this server ends.",
+     {"action": {"type": "string", "enum": ["add", "remove", "clear", "list"]}, "addr": ADDR}, ["action"]),
+    ("wait_for_stop", "Wait until a breakpoint, a step's end or a pause stops the Amiga: where it stands.",
+     {"timeout_ms": {"type": "integer", "description": "10000"}}),
+    ("step", "From a stop: one instruction (into), a call (BSR, JSR, TRAP) as one step (over), to the end of this "
+             "subroutine (out). Interrupts and other tasks run through. Not there after 5 s: it says running and "
+             "stops by itself later.",
+     {"count": {"type": "integer"}, "mode": {"type": "string", "enum": ["into", "over", "out"]}}),
     ("run_frames", "Run N frames (50 = 1 s of Amiga time), then pause.", {"frames": {"type": "integer"}}),
-    ("registers", "The 68000 registers (taken between two frames) and the next instruction.", {}),
+    ("registers", "The 68000 registers and the next instruction.", {}),
     ("read_memory", "A hex dump (the custom chips and CIAs, $D80000-$DFFFFF and $BF0000-$BFFFFF, are not read: "
                     "reading them changes them).",
      {"addr": ADDR, "length": {"type": "integer", "description": "bytes (64, at most 4096)"}}, ["addr"]),
