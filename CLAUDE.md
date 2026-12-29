@@ -27,7 +27,13 @@
   (do_specialties, newcpu.cpp) only while a breakpoint or step is set; a step compares ExecBase->ThisTask and the S bit.
   `pause` stops at an instruction boundary (KIT_HERE), not inside a frame's event. Client gone = breakpoints cleared.
   `watch` (2026-12-29): the same hook compares up to 16 values after every instruction (`amiga_kit_watch*`); our own pokes do not count;
-  hardware addresses are refused in amiga_mcp.py (reading them changes them).
+  the chips' registers are caught when they are written, never read.
+  `chips` (2026-12-29): custom.cpp `amiga_kit_custom` copies the registers' variables (no bus read, nothing changes), audio.cpp `amiga_kit_audio`,
+  cia.cpp `amiga_kit_cia`; `amiga_kit_chip_written` (libamiga.cpp), called from custom_wput_1 and WriteCIAA/B, keeps who wrote each register last
+  (regs.instruction_pc, or cop_state.saved_ip - 4 for the copper) and catches watches on registers: every write counts, also with the same value,
+  also while the CPU is in a STOP. tools/amiga_chips.py: names and meanings, from the Hardware Reference Manual (PDF p.266-274, 303-308 are printed sideways: their
+  text in the library is useless, look at the pages). Test: the workbench's `RWB_INSPECT=chips_amiga tools/itest.sh`.
+  `set_register` (2026-12-29): `amiga_kit_setreg`; after a new pc `fill_prefetch()`, else the CPU runs the word it had fetched already.
   To change the patch: edit src/fs-uae-3.1.66, rebuild, diff against a fresh tarball.
 - tools/mkadf.py: bootable OFS ADF (own 26-byte boot block, S/Startup-Sequence); ADF=file makes
   amirun boot from it instead of DH0. Tested in FS-UAE with AROS (a demo, 2026-12-17).

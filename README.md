@@ -231,6 +231,11 @@ Then the tools are:
 - **Run control:** `pause`, `resume`, `run_frames`, `reset`, `quit`.
 - **Debugging:** `registers`, `read_memory`, `write_memory`, `disassemble`, `tasks` (exec's task
   lists), `libraries` (libraries and devices with versions).
+- **The chips:** `chips` shows what is in the registers of Agnus, Denise, Paula and the CIAs, with its meaning, who wrote each one last
+  (the 68000 or the copper, where, in which line of the picture, how often), and the copper list as text. Most of these registers cannot
+  be read on an Amiga; the emulator knows them, and looking changes nothing. `breakpoint` with `watch` = `write:$DFF180` stops after every
+  write to that register, by the copper too.
+- **Other values:** `set_register` puts another value into d0-d7, a0-a7, sr, a flag (X N Z V C) or pc while the Amiga stands still.
 - **Breakpoints and steps:** `breakpoint` (add, remove, clear, list), `wait_for_stop`, `step` (into, over, out).
   A step stays in the program's task: interrupts and other tasks run through in between. A breakpoint
   is an address, and it stops whichever task gets there. `watch`: `write:ADDR` stops after an instruction has changed the value
@@ -240,7 +245,7 @@ Then the tools are:
 The server talks to a small control module in FS-UAE (`patches/fs-uae-kit.patch`) through the socket
 `build/mcp/amiga.sock`. The module runs between two frames, in the emulation thread; breakpoints and steps stop
 between two instructions, at full speed until then. An FS-UAE built before breakpoints came (2026-12-29) has to be built again
-for them, and one from kit `v1.9` for `watch`: `tools/setup-linux.sh fs-uae` (macOS: `tools/setup-macos.sh fs-uae`), about 5 minutes. Memory reads
+for them, one from before kit `v1.10` for `watch`, and one from before `v1.11` for `chips` and `set_register`: `tools/setup-linux.sh fs-uae` (macOS: `tools/setup-macos.sh fs-uae`), about 5 minutes. Memory reads
 skip the custom chips and CIAs: reading their registers changes them (SERDATR gives the received
 byte away).
 

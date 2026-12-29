@@ -1,5 +1,5 @@
 FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key scripts (FSUAE_KEYS) and the control socket for the MCP server (FSUAE_MCP). GPL-2.0, like FS-UAE.
---- a/libfsemu/src/emu/render.c
+--- 
 +++ b/libfsemu/src/emu/render.c
 @@ -56,6 +56,10 @@
  #define FLAT 1
@@ -41,9 +41,169 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
      // g_fs_emu_screenshot is set to 1 when screenshot command is executed
      // (keyboard shortcut), but screenshot is saved here, as soon as possible.
  
---- /dev/null
+--- 
++++ b/src/audio.cpp
+@@ -2403,3 +2403,13 @@
+ 		cda_next_cd_audio_buffer_callback(cda_userdata);
+ 	}
+ }
++
++/* development-kit-amiga-and-fujinet: one channel's registers: location, length, period, volume (libamiga.cpp) */
++extern "C" void amiga_kit_audio (int nr, uae_u32 *r)
++{
++	struct audio_channel_data *acd = audio_channel + nr;
++	r[0] = acd->lc;
++	r[1] = acd->len;
++	r[2] = acd->per == PERIOD_MAX ? 0 : acd->per / CYCLE_UNIT;
++	r[3] = acd->vol;
++}
+--- 
++++ b/src/cia.cpp
+@@ -1290,10 +1290,13 @@
+ 	return 0;
+ }
+ 
++extern "C" void amiga_kit_chip_written (uae_u32 addr, uae_u16 value, uae_u32 by, int copper, int line);
+ static void WriteCIAA (uae_u16 addr, uae_u8 val)
+ {
+ 	int reg = addr & 15;
+ 
++	amiga_kit_chip_written (0xbfe001 + reg * 256, val, regs.instruction_pc, 0, vpos);
++
+ #if CIAA_DEBUG_W > 0
+ 	write_log (_T("W_CIAA: bfe%x01 %02X %08X\n"), reg, val, M68K_GETPC);
+ #endif
+@@ -1492,6 +1495,8 @@
+ {
+ 	int reg = addr & 15;
+ 
++	amiga_kit_chip_written (0xbfd000 + reg * 256, val, regs.instruction_pc, 0, vpos);
++
+ #if CIAB_DEBUG_W > 0
+ 	if (((addr >= 8 && addr <= 10) || addr == 15) || CIAB_DEBUG_W > 1)
+ 		write_log (_T("W_CIAB: bfd%x00 %02X %08X\n"), reg, val, M68K_GETPC);
+@@ -2542,3 +2547,18 @@
+ }
+ 
+ #endif /* SAVESTATE */
++
++/* development-kit-amiga-and-fujinet: a CIA's registers as the program set them: PRA PRB DDRA DDRB, latches of timer A and B,
++   interrupt mask, CRA CRB (libamiga.cpp). Nothing is read through the bus: reading ICR would clear it. */
++extern "C" void amiga_kit_cia (int num, uae_u32 *r)
++{
++	r[0] = num ? ciabpra : ciaapra;
++	r[1] = num ? ciabprb : ciaaprb;
++	r[2] = num ? ciabdra : ciaadra;
++	r[3] = num ? ciabdrb : ciaadrb;
++	r[4] = num ? ciabla : ciaala;
++	r[5] = num ? ciablb : ciaalb;
++	r[6] = num ? ciabimask : ciaaimask;
++	r[7] = num ? ciabcra : ciaacra;
++	r[8] = num ? ciabcrb : ciaacrb;
++}
+--- 
++++ b/src/custom.cpp
+@@ -176,6 +176,7 @@
+ */
+ 
+ static int REGPARAM3 custom_wput_1 (int, uaecptr, uae_u32, int) REGPARAM;
++extern "C" void amiga_kit_chip_written (uae_u32 addr, uae_u16 value, uae_u32 by, int copper, int line);
+ 
+ static uae_u16 cregs[256];
+ 
+@@ -4797,7 +4798,10 @@
+ 			}
+ 			if (test_copper_dangerous (cop_state.i1))
+ 				break;
++			cop_state.saved_ip = cop_state.ip;	/* the kit: whose write this is */
++			copper_access = 1;
+ 			custom_wput_1 (0, cop_state.i1, cop_state.i2, 0);
++			copper_access = 0;
+ 		} else { // wait or skip
+ 			if ((cop_state.i1 >> 8) > ((pos >> 5) & 0xff))
+ 				pos = (((pos >> 5) & 0x100) | ((cop_state.i1 >> 8)) << 5) | ((cop_state.i1 & 0xff) >> 3);
+@@ -8992,6 +8996,8 @@
+ {
+ 	addr &= 0x1FE;
+ 	value &= 0xffff;
++	if (!noget)				/* the kit's list of who wrote what (libamiga.cpp) */
++		amiga_kit_chip_written (0xdff000 + addr, value, copper_access ? cop_state.saved_ip - 4 : regs.instruction_pc, copper_access, vpos);
+ #ifdef ACTION_REPLAY
+ #ifdef ACTION_REPLAY_COMMON
+ 	ar_custom[addr+0]=(uae_u8)(value>>8);
+@@ -10279,3 +10285,69 @@
+ 		return currprefs.ntscmode == 0;
+ 	return maxvpos_display >= MAXVPOS_NTSC + (MAXVPOS_PAL - MAXVPOS_NTSC) / 2;
+ }
++
++/* development-kit-amiga-and-fujinet: the custom chips' registers as they are now, word n = $DFF000 + 2n, for the kit's
++   control socket. Only looks: reading the registers themselves would change some of them (CLXDAT, SERDATR, DSKBYTR).
++   After save_custom, without what that one reads through the bus. The audio channels: amiga_kit_audio (audio.cpp). */
++extern "C" void amiga_kit_custom (uae_u16 *r)
++{
++	uae_u32 dskpt;
++	uae_u16 dsklen, dsksync, dskbytr;
++
++	memset (r, 0, 256 * sizeof (uae_u16));
++#define KW(a, v) r[(a) / 2] = (uae_u16)(v)
++#define KL(a, v) do { KW (a, (v) >> 16); KW ((a) + 2, v); } while (0)
++	DISK_save_custom (&dskpt, &dsklen, &dsksync, &dskbytr);
++	KW (0x02, dmacon | (bltstate != BLT_done ? 0x4000 : 0));
++	KW (0x04, (vpos >> 8 & 1) | (lof_store ? 0x8000 : 0));
++	KW (0x06, (vpos & 255) << 8 | (current_hpos () & 255));
++	KW (0x0e, clxdat);
++	KW (0x10, adkcon);
++	KW (0x1c, intena);
++	KW (0x1e, intreq);
++	KL (0x20, dskpt);
++	KW (0x24, dsklen);
++	KW (0x2e, copcon);
++	KW (0x32, serper);
++	KW (0x34, potgo_value);
++	KW (0x40, bltcon0);
++	KW (0x42, bltcon1);
++	KW (0x44, blt_info.bltafwm);
++	KW (0x46, blt_info.bltalwm);
++	KL (0x48, bltcpt);
++	KL (0x4c, bltbpt);
++	KL (0x50, bltapt);
++	KL (0x54, bltdpt);
++	KW (0x60, blt_info.bltcmod);
++	KW (0x62, blt_info.bltbmod);
++	KW (0x64, blt_info.bltamod);
++	KW (0x66, blt_info.bltdmod);
++	KW (0x70, blt_info.bltcdat);
++	KW (0x72, blt_info.bltbdat);
++	KW (0x74, blt_info.bltadat);
++	KW (0x7e, dsksync);
++	KL (0x80, cop1lc);
++	KL (0x84, cop2lc);
++	KW (0x8e, diwstrt);
++	KW (0x90, diwstop);
++	KW (0x92, ddfstrt);
++	KW (0x94, ddfstop);
++	KW (0x98, clxcon);
++	for (int i = 0; i < 8; i++) {
++		KL (0xe0 + 4 * i, bplpt[i]);
++		KL (0x120 + 4 * i, spr[i].pt);
++		KW (0x140 + 8 * i, sprpos[i]);
++		KW (0x142 + 8 * i, sprctl[i]);
++		KW (0x144 + 8 * i, sprdata[i][0]);
++		KW (0x146 + 8 * i, sprdatb[i][0]);
++	}
++	KW (0x100, bplcon0);
++	KW (0x102, bplcon1);
++	KW (0x104, bplcon2);
++	KW (0x108, bpl1mod);
++	KW (0x10a, bpl2mod);
++	for (int i = 0; i < 32; i++)
++		KW (0x180 + 2 * i, current_colors.color_regs_ecs[i]);
++#undef KW
++#undef KL
++}
+--- 
 +++ b/src/fs-uae/kitctl.c
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,490 @@
 +/* kitctl.c - the Amiga kit's control of FS-UAE (development-kit-amiga-and-fujinet,
 + * patches/fs-uae-kit.patch). Included by main.c; runs in the emulation thread, once per frame.
 + *
@@ -234,6 +394,18 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +        g_string_append(kit_out, "ok\n");
 +        for (int i = 0; i < 20; i++)
 +            g_string_append_printf(kit_out, "%s %08x\n", names[i], r[i]);
++    } else if (!strcmp(argv[0], "setreg") && argc >= 3) {
++        /* setreg d0..d7|a0..a7|pc|sr HEX, while it stands */
++        unsigned long v = kit_hex(argv[2], &ok);
++        const char *r = argv[1];
++        int n = !strcmp(r, "pc") ? 16 : !strcmp(r, "sr") ? 17 : (r[0] == 'd' || r[0] == 'a') && r[1] >= '0' && r[1] <= '7' && !r[2] ?
++                (r[0] == 'a' ? 8 : 0) + r[1] - '0' : -1;
++        if (!kit_paused)
++            g_string_append(kit_out, "err the Amiga is running: pause first\n");
++        else if (!ok || n < 0 || amiga_kit_setreg(n, (uint32_t)v) < 0)
++            g_string_append(kit_out, "err setreg d0-d7|a0-a7|pc|sr HEX; pc: an even address in memory\n");
++        else
++            g_string_append(kit_out, "ok\n");
 +    } else if (!strcmp(argv[0], "peek") && argc >= 3) {
 +        unsigned long a = kit_hex(argv[1], &ok);
 +        long n = strtol(argv[2], NULL, 0);
@@ -343,9 +515,33 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +            else
 +                n = amiga_kit_watch_list(w, 16);
 +            for (int i = 0; i < n; i++)
-+                g_string_append_printf(kit_out, "%06x %d %0*x %0*x %06x\n", w[i].addr, w[i].size,
-+                                       w[i].size * 2, w[i].was, w[i].size * 2, w[i].now, w[i].by);
++                g_string_append_printf(kit_out, "%06x %d %0*x %0*x %06x %s\n", w[i].addr, w[i].size,
++                                       w[i].size * 2, w[i].was, w[i].size * 2, w[i].now, w[i].by, w[i].copper ? "copper" : "cpu");
 +        }
++    } else if (!strcmp(argv[0], "chips")) {
++        /* the chips' registers as they are, then who wrote them: ADDRESS VALUE BY cpu|copper LINE COUNT */
++        uint16_t c[256];
++        uint32_t r[9];
++        static amiga_kit_chip_t w[288];
++        amiga_kit_custom(c);
++        g_string_append(kit_out, "ok\ncustom ");
++        for (int i = 0; i < 256; i++)
++            g_string_append_printf(kit_out, "%04x", c[i]);
++        for (int n = 0; n < 4; n++) {
++            amiga_kit_audio(n, r);
++            g_string_append_printf(kit_out, "\naud%d %x %x %x %x", n, r[0], r[1], r[2], r[3]);
++        }
++        for (int n = 0; n < 2; n++) {
++            amiga_kit_cia(n, r);
++            g_string_append_printf(kit_out, "\ncia%c", 'a' + n);
++            for (int i = 0; i < 9; i++)
++                g_string_append_printf(kit_out, " %x", r[i]);
++        }
++        int n = amiga_kit_chip_list(w, 288);
++        for (int i = 0; i < n; i++)
++            g_string_append_printf(kit_out, "\nw %06x %x %06x %s %d %u", w[i].addr, w[i].value, w[i].by,
++                                   w[i].copper ? "copper" : "cpu", w[i].line, w[i].count);
++        g_string_append(kit_out, "\n");
 +    } else if (!strcmp(argv[0], "resume")) {
 +        amiga_kit_go(KIT_GO);
 +        kit_go_on();
@@ -498,7 +694,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    }
 +    kit_play();
 +}
---- a/src/fs-uae/main.c
+--- 
 +++ b/src/fs-uae/main.c
 @@ -326,6 +326,8 @@
      fs_emu_msleep(5);
@@ -517,7 +713,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
  
      /*
      int64_t t = fs_emu_monotonic_time();
---- a/src/newcpu.cpp
+--- 
 +++ b/src/newcpu.cpp
 @@ -3938,6 +3938,11 @@
  
@@ -531,9 +727,9 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
  #ifdef DEBUGGER
  		if (debugging) {
  			debug();
---- a/src/od-fs/include/uae/uae.h
+--- 
 +++ b/src/od-fs/include/uae/uae.h
-@@ -228,6 +228,25 @@
+@@ -228,6 +228,33 @@
  
  int amiga_send_input_event(int input_event, int state);
  
@@ -541,6 +737,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +int amiga_kit_peek(uint32_t addr);
 +int amiga_kit_poke(uint32_t addr, int value);
 +void amiga_kit_regs(uint32_t *r);
++int amiga_kit_setreg(int n, uint32_t value);       /* n: 0-15 d0-a7, 16 pc, 17 sr; between two instructions. -1: not a place for the PC */
 +enum { KIT_GO = 0, KIT_STEP, KIT_OVER, KIT_OUT, KIT_HERE };      /* amiga_kit_go; KIT_HERE: the next instruction, wherever */
 +enum { KIT_WHY_NONE = 0, KIT_WHY_BREAK, KIT_WHY_STEP, KIT_WHY_PAUSE, KIT_WHY_WATCH };
 +void amiga_kit_on_stop(void (*stop)(int why));     /* called between two instructions; returns when the CPU goes on */
@@ -548,20 +745,27 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +void amiga_kit_break_clear(void);
 +int amiga_kit_break_list(uint32_t *a, int max);
 +/* a watch: stop after an instruction has changed the 1, 2 or 4 bytes at addr. add: 0 is fine, -1 too many or no memory there */
-+typedef struct { uint32_t addr; int size; uint32_t was, now, by; } amiga_kit_watch_t;    /* by: the instruction, after a stop */
++typedef struct { uint32_t addr; int size; uint32_t was, now, by; int copper; } amiga_kit_watch_t;    /* by: the instruction, after a stop */
 +int amiga_kit_watch(uint32_t addr, int size, int on);
 +void amiga_kit_watch_clear(void);
 +int amiga_kit_watch_list(amiga_kit_watch_t *w, int max);
 +const amiga_kit_watch_t *amiga_kit_watch_hit(void);
++/* the chips: what is in their registers, and who wrote each one last. A watch on a register stops after every write to it,
++   by the CPU or by the copper; by = the instruction, or its place in the copper list */
++typedef struct { uint32_t addr, value, by, count; int copper, line; } amiga_kit_chip_t;
++void amiga_kit_custom(uint16_t *r);                /* 256 words from $DFF000 */
++void amiga_kit_audio(int nr, uint32_t *r);         /* location, length, period, volume */
++void amiga_kit_cia(int num, uint32_t *r);          /* PRA PRB DDRA DDRB, latches A B, interrupt mask, CRA CRB */
++int amiga_kit_chip_list(amiga_kit_chip_t *w, int max);      /* the registers that were written */
 +void amiga_kit_go(int mode);
 +int amiga_kit_going(void);                         /* the mode that is still waiting for its stop */
 +
  void amiga_write_config(const char *path);
  
  void amiga_add_key_dir(const char *path);
---- a/src/od-fs/libamiga.cpp
+--- 
 +++ b/src/od-fs/libamiga.cpp
-@@ -691,3 +691,261 @@
+@@ -691,3 +691,336 @@
      return TRUE;
  }
  
@@ -597,6 +801,29 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    r[17] = regs.sr;
 +    r[18] = regs.usp;
 +    r[19] = regs.isp;
++}
++
++/* another value in a register; the CPU stands between two instructions (kitctl.c asks for that) */
++int amiga_kit_setreg(int n, uint32_t value)
++{
++    if (n >= 0 && n < 16) {
++        regs.regs[n] = value;
++        return 0;
++    }
++    if (n == 17) {                              /* the flags, and with the S bit the other stack */
++        regs.sr = value & 0xffff;
++        MakeFromSR();
++        return 0;
++    }
++    if (n != 16 || (value & 1) || !valid_address(value & 0xffffff, 2))
++        return -1;
++    if (regs.stopped) {                         /* it waited in a STOP: not any more */
++        regs.stopped = 0;
++        unset_special(SPCFLAG_STOP);
++    }
++    m68k_setpc(value & 0xffffff);
++    fill_prefetch();                            /* the instruction there, not the one it had fetched already */
++    return 0;
 +}
 +
 +/* ---- the kit's breakpoints and instruction steps ----
@@ -690,9 +917,55 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    return n;
 +}
 +
++/* the chips' registers: 0-255 the custom chips, then CIA A and B; who wrote each one last */
++#define KIT_CHIPS (256 + 32)
++static amiga_kit_chip_t kit_chips[KIT_CHIPS];
++static bool kit_chip_hit;                       /* a watched one was written; kit_hit tells the rest */
++
++static bool kit_is_chip(uint32_t a)
++{
++    return (a & 0xfff000) == 0xdff000 || (a & 0xfff0ff) == 0xbfe001 || (a & 0xfff0ff) == 0xbfd000;
++}
++
++extern "C" void amiga_kit_chip_written(uint32_t addr, uint16_t value, uint32_t by, int copper, int line)
++{
++    bool cia = addr < 0xdff000;
++    amiga_kit_chip_t *c = &kit_chips[!cia ? (addr & 0x1fe) / 2 : 256 + (addr & 1 ? 0 : 16) + (addr >> 8 & 15)];
++    uint32_t was = c->value;
++    c->addr = addr;
++    c->value = value;
++    c->by = by & 0xffffff;
++    c->copper = copper;
++    c->line = line;
++    c->count++;
++    for (int i = 0; i < kit_nwatches && !kit_chip_hit; i++) {
++        const amiga_kit_watch_t *w = &kit_watches[i];
++        if (!kit_is_chip(w->addr) || addr + (cia ? 1 : 2) <= w->addr || addr >= w->addr + w->size)
++            continue;
++        kit_chip_hit = true;
++        kit_hit.addr = addr;
++        kit_hit.size = cia ? 1 : 2;
++        kit_hit.was = was;
++        kit_hit.now = value;
++        kit_hit.by = c->by;
++        kit_hit.copper = copper;
++    }
++}
++
++int amiga_kit_chip_list(amiga_kit_chip_t *w, int max)
++{
++    int n = 0;
++    for (int i = 0; i < KIT_CHIPS && n < max; i++)
++        if (kit_chips[i].count)
++            w[n++] = kit_chips[i];
++    return n;
++}
++
 +static uint32_t kit_watch_value(const amiga_kit_watch_t *w)
 +{
 +    uint32_t v = 0;
++    if (kit_is_chip(w->addr))                   /* never read: that would change it */
++        return 0;
 +    for (int i = 0; i < w->size; i++)
 +        v = v << 8 | (get_byte(w->addr + i) & 0xff);
 +    return v;
@@ -708,7 +981,8 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +/* has an instruction changed one? the first one that has goes into kit_hit */
 +static bool kit_watch_changed(void)
 +{
-+    bool hit = false;
++    bool hit = kit_chip_hit;
++    kit_chip_hit = false;
 +    for (int i = 0; i < kit_nwatches; i++) {
 +        uint32_t v = kit_watch_value(&kit_watches[i]);
 +        if (v == kit_watches[i].now)
@@ -718,6 +992,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +        if (!hit) {
 +            kit_hit = kit_watches[i];
 +            kit_hit.by = kit_last;
++            kit_hit.copper = 0;
 +        }
 +        hit = true;
 +    }
@@ -736,7 +1011,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +        kit_watches[i] = kit_watches[--kit_nwatches];
 +        return 0;
 +    }
-+    if (i == KIT_WATCHES || (size != 1 && size != 2 && size != 4) || !valid_address(addr, size))
++    if (i == KIT_WATCHES || (size != 1 && size != 2 && size != 4) || (!kit_is_chip(addr) && !valid_address(addr, size)))
 +        return -1;
 +    if (i == kit_nwatches)
 +        kit_nwatches++;
@@ -751,6 +1026,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +void amiga_kit_watch_clear(void)
 +{
 +    kit_nwatches = 0;
++    kit_chip_hit = false;
 +}
 +
 +int amiga_kit_watch_list(amiga_kit_watch_t *w, int max)
@@ -797,10 +1073,13 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +        return false;
 +    uint32_t pc = m68k_getpc() & 0xffffff;
 +    int why = KIT_WHY_NONE;
++    bool copper = kit_chip_hit && kit_hit.copper;       /* it goes on while the CPU waits in a STOP */
 +    bool changed = kit_nwatches && kit_watch_changed();
 +    kit_last = pc;
 +    if (kit_mode == KIT_HERE) {
 +        why = KIT_WHY_PAUSE;
++    } else if (regs.stopped && copper) {
++        why = KIT_WHY_WATCH;
 +    } else if (!regs.stopped) {
 +        for (int i = 0; i < kit_nbreaks && !why; i++)
 +            if (kit_breaks[i] == pc)

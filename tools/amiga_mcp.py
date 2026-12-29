@@ -24,12 +24,15 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from m68kdis import dis  # noqa: E402
 import amikeys  # noqa: E402
+import amiga_chips  # noqa: E402
 
 KIT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(KIT, "build")
 SOCK = os.path.join(BUILD, "mcp", "amiga.sock")
 PROTO = "2025-06-18"
 REGS = [f"d{i}" for i in range(8)] + [f"a{i}" for i in range(8)] + ["pc", "sr", "usp", "isp"]
+FLAGS = {"X": 4, "N": 3, "Z": 2, "V": 1, "C": 0}      # their bits in sr
+SETTABLE = REGS[:18]
 # exec.library: ExecBase fields and node/task offsets (NDK 3.2 exec/execbase.h, nodes.h, tasks.h)
 EB_THISTASK, EB_DEVLIST, EB_LIBLIST, EB_READY, EB_WAIT = 0x114, 0x15E, 0x17A, 0x196, 0x1A4
 LN_TYPE, LN_PRI, LN_NAME = 8, 9, 10
@@ -203,8 +206,13 @@ class Session:
         r = self.regs()
         out = {"state": "stopped", "why": self.WHY.get(st["why"], "pause"), "pc": f"${r['pc']:06X}"}
         if st["why"] == "4":
-            a, _, was, now, by = self.q("watch hit")[0].split()
-            out["watch"] = f"${a.upper()}: {was} -> {now} (by the instruction at ${by.upper()})"
+            a, _, was, now, by, *who = self.q("watch hit")[0].split()
+            n = int(a, 16)
+            if amiga_chips.is_chip(n):
+                out["watch"] = f"{amiga_chips.name_of(n)} (${a.upper()}) is written: {amiga_chips.written(n, int(now, 16))}"
+            else:
+                out["watch"] = f"${a.upper()}: {was} -> {now}"
+            out["watch"] += f" (by the {'copper' if who == ['copper'] else 'instruction'} at ${by.upper()})"
         try:
             out["instruction"] = dis(lambda a: self.mem(a, 1)[0] or 0, r["pc"])[0]
         except Exception:
@@ -222,14 +230,19 @@ class Session:
 
     def watch(self, action, watch, size):
         """write:ADDR: stops after an instruction has changed the value there. Without a size 4 bytes, an int of
-        GCC (its low byte, which changes most, is the last one), at an odd address 1."""
+        GCC (its low byte, which changes most, is the last one), at an odd address 1. A chip's register: stops after every
+        write, by the 68000 or by the copper; a word, an address register's both words, a CIA's byte."""
         m = re.match(r"\s*(?:(read|write|access)\s*:)?\s*(.+?)\s*$", str(watch), re.I)
         if not m or (m[1] or "write").lower() != "write":
             raise Error("the Amiga stops only when a value in memory changes, not when it is read: watch write:ADDR")
         a = self.addr(m[2]) & 0xFFFFFF
-        if 0xA00000 <= a < 0xC00000 or 0xD80000 <= a < 0xE00000:
-            raise Error(f"${a:06X}: hardware registers cannot be watched, reading them changes something")
-        n = int(size) if size is not None else 1 if a & 1 else 4
+        if amiga_chips.is_chip(a):
+            self.chips_known()
+            n = int(size) if size is not None else 1 if a < 0xC00000 else 4 if amiga_chips.is_long(a) else 2
+        elif 0xA00000 <= a < 0xC00000 or 0xD80000 <= a < 0xE00000:
+            raise Error(f"${a:06X}: nothing to watch there; the chips' registers are at $DFF000, $BFE001 and $BFD000")
+        else:
+            n = int(size) if size is not None else 1 if a & 1 else 4
         self.watch_q(f"watch add {a:x} {n}" if action == "add" else f"watch remove {a:x}")
 
     def watch_q(self, cmd):
@@ -240,6 +253,27 @@ class Session:
                 raise Error("this FS-UAE cannot watch memory yet: tools/setup-linux.sh fs-uae (macOS: "
                             "tools/setup-macos.sh fs-uae) builds it again, about 5 minutes")
             raise
+
+    def chips_known(self):
+        try:
+            return self.q("chips")
+        except Error as e:
+            if "unknown command" in str(e):
+                raise Error("this FS-UAE cannot show its chips yet: tools/setup-linux.sh fs-uae (macOS: "
+                            "tools/setup-macos.sh fs-uae) builds it again, about 5 minutes")
+            raise
+
+    def t_chips(self):
+        lines, memory = self.chips_known(), {}
+
+        def word(a):
+            a &= 0xFFFFFE
+            if a not in memory:
+                for i, x in enumerate(self.mem(a, 256)):
+                    memory[a + i] = x or 0
+            return memory[a] << 8 | memory[a + 1]
+        paused = self.kv(self.q("status"))["paused"] == "1"
+        return json.dumps({"state": "stopped" if paused else "running", "chips": amiga_chips.describe(lines, word)}, indent=1)
 
     def watches(self):
         try:
@@ -376,9 +410,10 @@ class Session:
 
     def t_registers(self):
         r = self.regs()
-        lines = ["  ".join(f"d{i} {r[f'd{i}']:08X}" for i in range(8)),
-                 "  ".join(f"a{i} {r[f'a{i}']:08X}" for i in range(8)),
-                 f"pc {r['pc']:06X}  sr {r['sr']:04X}  usp {r['usp']:08X}  isp {r['isp']:08X}"]
+        lines = ["  ".join(f"d{i}={r[f'd{i}']:08X}" for i in range(8)),
+                 "  ".join(f"a{i}={r[f'a{i}']:08X}" for i in range(8)),
+                 f"pc={r['pc']:06X}  sr={r['sr']:04X} {''.join(f if r['sr'] >> b & 1 else '-' for f, b in FLAGS.items())}"
+                 f"  usp={r['usp']:08X}  isp={r['isp']:08X}"]
         try:
             text, _ = dis(lambda a: self.mem(a, 1)[0] or 0, r["pc"])
             lines.append(f"next: {r['pc']:06X}  {text}")
@@ -387,6 +422,36 @@ class Session:
         if self.kv(self.q("status")).get("paused") != "1":
             lines.append("(it is running: a snapshot between two frames - pause for a still picture)")
         return "\n".join(lines)
+
+    def t_set_register(self, name, value):
+        n = str(name).lower()
+        flag = n.upper() if n.upper() in FLAGS else None
+        if not flag and n not in SETTABLE:
+            raise Error(f"registers: {', '.join(SETTABLE)}, flags: {', '.join(FLAGS)}")
+        if n == "pc":
+            v = self.addr(value)
+            if v & 1:
+                raise Error(f"${v:06X}: 68000 code is at even addresses")
+        else:
+            m = re.fullmatch(r"\s*(-?)(?:(?:\$|0x)([0-9a-f]+)|(\d+))\s*", str(value), re.I)
+            v = None if not m else int(m[2], 16) if m[2] else int(m[3])
+            top = 1 if flag else 0xFFFF if n == "sr" else 0xFFFFFFFF
+            if flag and (v is None or v > 1 or m[1]):
+                raise Error(f"{flag} is a flag: 0 or 1")
+            if v is None or v > top or (m[1] and v > top // 2 + 1):
+                raise Error(f"{n}: a number up to ${top:X}, please, like $1F, 0x1F or 31")
+            v = -v & top if m[1] else v
+        if flag:
+            sr, bit = self.regs()["sr"], 1 << FLAGS[flag]
+            n, v = "sr", sr | bit if v else sr & ~bit
+        try:
+            self.q(f"setreg {n} {v:x}")
+        except Error as e:
+            if "unknown command" in str(e):
+                raise Error("this FS-UAE cannot set registers yet: tools/setup-linux.sh fs-uae (macOS: "
+                            "tools/setup-macos.sh fs-uae) builds it again, about 5 minutes")
+            raise
+        return self.t_registers()
 
     def t_read_memory(self, addr, length=64):
         a, n = self.addr(addr), max(1, min(int(length), 4096))
@@ -498,7 +563,8 @@ TOOLS = [
     ("resume", "Let the stopped Amiga run on.", {}),
     ("breakpoint", "Add, remove, clear or list breakpoints (at most 64): the Amiga stops before the instruction at "
                    "addr, whichever task runs it. watch = write:ADDR: it stops after an instruction has changed the value there "
-                   "(size 1, 2 or 4 bytes, default 4, at an odd address 1; at most 16). They are gone when this server ends.",
+                   "(size 1, 2 or 4 bytes, default 4, at an odd address 1; at most 16). A chip's register ($DFF180): it stops after "
+                   "every write, by the 68000 or by the copper. They are gone when this server ends.",
      {"action": {"type": "string", "enum": ["add", "remove", "clear", "list"]}, "addr": ADDR,
       "watch": {"type": "string", "description": "write:ADDR"}, "size": {"type": "integer"}}, ["action"]),
     ("wait_for_stop", "Wait until a breakpoint, a step's end or a pause stops the Amiga: where it stands.",
@@ -509,6 +575,11 @@ TOOLS = [
      {"count": {"type": "integer"}, "mode": {"type": "string", "enum": ["into", "over", "out"]}}),
     ("run_frames", "Run N frames (50 = 1 s of Amiga time), then pause.", {"frames": {"type": "integer"}}),
     ("registers", "The 68000 registers and the next instruction.", {}),
+    ("set_register", "Set a register or a flag (0 or 1) while stopped. With pc the program goes on somewhere else, e.g. behind an "
+                     "instruction to leave it out once; the stack stays as it is.",
+     {"name": {"type": "string", "enum": SETTABLE + list(FLAGS)}, "value": ADDR}, ["name", "value"]),
+    ("chips", "What is in the registers of Agnus, Denise, Paula and the CIAs, with its meaning, who wrote it last (68000 or copper, "
+              "where, in which line of the picture, how often), and the copper list (JSON). Nothing is read through the bus.", {}),
     ("read_memory", "A hex dump (the custom chips and CIAs, $D80000-$DFFFFF and $BF0000-$BFFFFF, are not read: "
                     "reading them changes them).",
      {"addr": ADDR, "length": {"type": "integer", "description": "bytes (64, at most 4096)"}}, ["addr"]),
