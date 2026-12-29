@@ -41,9 +41,9 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
      // g_fs_emu_screenshot is set to 1 when screenshot command is executed
      // (keyboard shortcut), but screenshot is saved here, as soon as possible.
  
---- a/src/fs-uae/kitctl.c
+--- /dev/null
 +++ b/src/fs-uae/kitctl.c
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,454 @@
 +/* kitctl.c - the Amiga kit's control of FS-UAE (development-kit-amiga-and-fujinet,
 + * patches/fs-uae-kit.patch). Included by main.c; runs in the emulation thread, once per frame.
 + *
@@ -57,6 +57,8 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 + *     status | regs | peek ADDR LEN | poke ADDR HEXBYTES | keys STEPS | shot PATH
 + *     pause | resume | step N (frames) | reset [hard] | quit
 + *     break add ADDR | break remove ADDR | break clear | break list
++ *     watch add ADDR SIZE | watch remove ADDR | watch clear | watch list    stop after the value there has changed
++ *     watch hit                    the last one: ADDR SIZE WAS NOW, and the address of the instruction
 + *     go run|step|over|out     from a stop: on, one instruction, over a call, out of the subroutine
 + * Breakpoints and steps stop between two instructions, inside a frame (libamiga.cpp, newcpu.cpp);
 + * when the client goes away they are cleared, and an Amiga standing at one runs on.
@@ -320,6 +322,30 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +            for (int i = 0; i < n; i++)
 +                g_string_append_printf(kit_out, "%06x\n", list[i]);
 +        }
++    } else if (!strcmp(argv[0], "watch") && argc >= 2) {
++        amiga_kit_watch_t w[16];
++        int bad = 0;
++        if (!strcmp(argv[1], "clear")) {
++            amiga_kit_watch_clear();
++        } else if (argc >= 3 && (!strcmp(argv[1], "add") || !strcmp(argv[1], "remove"))) {
++            unsigned long a = kit_hex(argv[2], &ok);
++            bad = !ok || amiga_kit_watch(a, argc >= 4 ? atoi(argv[3]) : 1, argv[1][0] == 'a') < 0;
++        } else if (strcmp(argv[1], "list") && strcmp(argv[1], "hit")) {
++            bad = 1;
++        }
++        if (bad) {
++            g_string_append(kit_out, "err watch add ADDR(hex) 1|2|4 (at most 16, in memory), remove ADDR, clear, list or hit\n");
++        } else {
++            g_string_append(kit_out, "ok\n");
++            int n = 1;
++            if (!strcmp(argv[1], "hit"))
++                w[0] = *amiga_kit_watch_hit();
++            else
++                n = amiga_kit_watch_list(w, 16);
++            for (int i = 0; i < n; i++)
++                g_string_append_printf(kit_out, "%06x %d %0*x %0*x %06x\n", w[i].addr, w[i].size,
++                                       w[i].size * 2, w[i].was, w[i].size * 2, w[i].now, w[i].by);
++        }
 +    } else if (!strcmp(argv[0], "resume")) {
 +        amiga_kit_go(KIT_GO);
 +        kit_go_on();
@@ -372,6 +398,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +            kit_cli = -1;
 +            /* nobody is left to go on from a breakpoint: away with them. A pause stays a pause */
 +            amiga_kit_break_clear();
++            amiga_kit_watch_clear();
 +            if (amiga_kit_going() != KIT_HERE)
 +                amiga_kit_go(KIT_GO);
 +            if (kit_paused && kit_why != KIT_WHY_PAUSE)
@@ -506,7 +533,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
  			debug();
 --- a/src/od-fs/include/uae/uae.h
 +++ b/src/od-fs/include/uae/uae.h
-@@ -228,6 +228,19 @@
+@@ -228,6 +228,25 @@
  
  int amiga_send_input_event(int input_event, int state);
  
@@ -515,11 +542,17 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +int amiga_kit_poke(uint32_t addr, int value);
 +void amiga_kit_regs(uint32_t *r);
 +enum { KIT_GO = 0, KIT_STEP, KIT_OVER, KIT_OUT, KIT_HERE };      /* amiga_kit_go; KIT_HERE: the next instruction, wherever */
-+enum { KIT_WHY_NONE = 0, KIT_WHY_BREAK, KIT_WHY_STEP, KIT_WHY_PAUSE };
++enum { KIT_WHY_NONE = 0, KIT_WHY_BREAK, KIT_WHY_STEP, KIT_WHY_PAUSE, KIT_WHY_WATCH };
 +void amiga_kit_on_stop(void (*stop)(int why));     /* called between two instructions; returns when the CPU goes on */
 +int amiga_kit_break(uint32_t addr, int on);        /* number of breakpoints, -1: too many, or there is none */
 +void amiga_kit_break_clear(void);
 +int amiga_kit_break_list(uint32_t *a, int max);
++/* a watch: stop after an instruction has changed the 1, 2 or 4 bytes at addr. add: 0 is fine, -1 too many or no memory there */
++typedef struct { uint32_t addr; int size; uint32_t was, now, by; } amiga_kit_watch_t;    /* by: the instruction, after a stop */
++int amiga_kit_watch(uint32_t addr, int size, int on);
++void amiga_kit_watch_clear(void);
++int amiga_kit_watch_list(amiga_kit_watch_t *w, int max);
++const amiga_kit_watch_t *amiga_kit_watch_hit(void);
 +void amiga_kit_go(int mode);
 +int amiga_kit_going(void);                         /* the mode that is still waiting for its stop */
 +
@@ -528,7 +561,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
  void amiga_add_key_dir(const char *path);
 --- a/src/od-fs/libamiga.cpp
 +++ b/src/od-fs/libamiga.cpp
-@@ -691,3 +691,174 @@
+@@ -691,3 +691,261 @@
      return TRUE;
  }
  
@@ -544,11 +577,14 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    return get_byte(addr) & 0xff;
 +}
 +
++static void kit_watch_look(void);
++
 +int amiga_kit_poke(uint32_t addr, int value)
 +{
 +    if (!valid_address(addr, 1))
 +        return -1;
 +    put_byte(addr, value & 0xff);
++    kit_watch_look();                           /* our own change is none of the program's */
 +    return 0;
 +}
 +
@@ -568,6 +604,10 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +   do_specialties (newcpu.cpp) asks amiga_kit_insn. Without one it costs nothing.
 +   A step belongs to the task it began in: interrupts and other tasks in between run through. */
 +#define KIT_BREAKS 64
++#define KIT_WATCHES 16
++static amiga_kit_watch_t kit_watches[KIT_WATCHES], kit_hit;
++static int kit_nwatches;
++static uint32_t kit_last;                       /* the instruction before this one */
 +static uint32_t kit_breaks[KIT_BREAKS];
 +static int kit_nbreaks;
 +static int kit_mode;
@@ -611,7 +651,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +
 +static void kit_arm(void)
 +{
-+    if (kit_nbreaks || kit_mode)
++    if (kit_nbreaks || kit_nwatches || kit_mode)
 +        set_special(SPCFLAG_BRK);
 +}
 +
@@ -650,6 +690,82 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    return n;
 +}
 +
++static uint32_t kit_watch_value(const amiga_kit_watch_t *w)
++{
++    uint32_t v = 0;
++    for (int i = 0; i < w->size; i++)
++        v = v << 8 | (get_byte(w->addr + i) & 0xff);
++    return v;
++}
++
++/* the values as they are now */
++static void kit_watch_look(void)
++{
++    for (int i = 0; i < kit_nwatches; i++)
++        kit_watches[i].now = kit_watch_value(&kit_watches[i]);
++}
++
++/* has an instruction changed one? the first one that has goes into kit_hit */
++static bool kit_watch_changed(void)
++{
++    bool hit = false;
++    for (int i = 0; i < kit_nwatches; i++) {
++        uint32_t v = kit_watch_value(&kit_watches[i]);
++        if (v == kit_watches[i].now)
++            continue;
++        kit_watches[i].was = kit_watches[i].now;
++        kit_watches[i].now = v;
++        if (!hit) {
++            kit_hit = kit_watches[i];
++            kit_hit.by = kit_last;
++        }
++        hit = true;
++    }
++    return hit;
++}
++
++int amiga_kit_watch(uint32_t addr, int size, int on)
++{
++    addr &= 0xffffff;
++    int i = 0;
++    while (i < kit_nwatches && kit_watches[i].addr != addr)
++        i++;
++    if (!on) {
++        if (i == kit_nwatches)
++            return -1;
++        kit_watches[i] = kit_watches[--kit_nwatches];
++        return 0;
++    }
++    if (i == KIT_WATCHES || (size != 1 && size != 2 && size != 4) || !valid_address(addr, size))
++        return -1;
++    if (i == kit_nwatches)
++        kit_nwatches++;
++    kit_watches[i].addr = addr;
++    kit_watches[i].size = size;
++    kit_watches[i].now = kit_watch_value(&kit_watches[i]);
++    kit_last = m68k_getpc() & 0xffffff;
++    kit_arm();
++    return 0;
++}
++
++void amiga_kit_watch_clear(void)
++{
++    kit_nwatches = 0;
++}
++
++int amiga_kit_watch_list(amiga_kit_watch_t *w, int max)
++{
++    int n = kit_nwatches < max ? kit_nwatches : max;
++    for (int i = 0; i < n; i++)
++        w[i] = kit_watches[i];
++    return n;
++}
++
++const amiga_kit_watch_t *amiga_kit_watch_hit(void)
++{
++    return &kit_hit;
++}
++
 +void amiga_kit_go(int mode)
 +{
 +    uint32_t pc = m68k_getpc() & 0xffffff;
@@ -677,16 +793,20 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +extern bool amiga_kit_insn(void);
 +bool amiga_kit_insn(void)
 +{
-+    if (!kit_nbreaks && !kit_mode)
++    if (!kit_nbreaks && !kit_nwatches && !kit_mode)
 +        return false;
 +    uint32_t pc = m68k_getpc() & 0xffffff;
 +    int why = KIT_WHY_NONE;
++    bool changed = kit_nwatches && kit_watch_changed();
++    kit_last = pc;
 +    if (kit_mode == KIT_HERE) {
 +        why = KIT_WHY_PAUSE;
 +    } else if (!regs.stopped) {
 +        for (int i = 0; i < kit_nbreaks && !why; i++)
 +            if (kit_breaks[i] == pc)
 +                why = KIT_WHY_BREAK;
++        if (changed)
++            why = KIT_WHY_WATCH;
 +        if (!why && kit_mode && kit_in_step()) {
 +            uint32_t sp = regs.regs[15];
 +            if (kit_mode == KIT_STEP || (kit_mode == KIT_OVER && pc == kit_target && sp >= kit_sp) ||

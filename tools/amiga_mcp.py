@@ -190,7 +190,7 @@ class Session:
             raise Error("the keys were not all played in time")
 
     # ---- breakpoints and steps
-    WHY = {"1": "breakpoint", "2": "step", "3": "pause"}
+    WHY = {"1": "breakpoint", "2": "step", "3": "pause", "4": "watch"}
 
     def state(self, st=None):
         """where the Amiga stands, or that it runs - as JSON, like the other kits' servers"""
@@ -202,6 +202,9 @@ class Session:
             return {"state": "running"}
         r = self.regs()
         out = {"state": "stopped", "why": self.WHY.get(st["why"], "pause"), "pc": f"${r['pc']:06X}"}
+        if st["why"] == "4":
+            a, _, was, now, by = self.q("watch hit")[0].split()
+            out["watch"] = f"${a.upper()}: {was} -> {now} (by the instruction at ${by.upper()})"
         try:
             out["instruction"] = dis(lambda a: self.mem(a, 1)[0] or 0, r["pc"])[0]
         except Exception:
@@ -217,8 +220,38 @@ class Session:
                 return st
             time.sleep(0.002)
 
-    def t_breakpoint(self, action="list", addr=None):
+    def watch(self, action, watch, size):
+        """write:ADDR: stops after an instruction has changed the value there. Without a size 4 bytes, an int of
+        GCC (its low byte, which changes most, is the last one), at an odd address 1."""
+        m = re.match(r"\s*(?:(read|write|access)\s*:)?\s*(.+?)\s*$", str(watch), re.I)
+        if not m or (m[1] or "write").lower() != "write":
+            raise Error("the Amiga stops only when a value in memory changes, not when it is read: watch write:ADDR")
+        a = self.addr(m[2]) & 0xFFFFFF
+        if 0xA00000 <= a < 0xC00000 or 0xD80000 <= a < 0xE00000:
+            raise Error(f"${a:06X}: hardware registers cannot be watched, reading them changes something")
+        n = int(size) if size is not None else 1 if a & 1 else 4
+        self.watch_q(f"watch add {a:x} {n}" if action == "add" else f"watch remove {a:x}")
+
+    def watch_q(self, cmd):
+        try:
+            return self.q(cmd)
+        except Error as e:
+            if "unknown command" in str(e):
+                raise Error("this FS-UAE cannot watch memory yet: tools/setup-linux.sh fs-uae (macOS: "
+                            "tools/setup-macos.sh fs-uae) builds it again, about 5 minutes")
+            raise
+
+    def watches(self):
+        try:
+            return [w.split() for w in self.q("watch list")]
+        except Error:
+            return []                       # an older FS-UAE
+
+    def t_breakpoint(self, action="list", addr=None, watch=None, size=None):
         self.state()
+        if watch is not None and action in ("add", "remove"):
+            self.watch(action, watch, size)
+            action = "list"
         if action in ("add", "remove"):
             a = self.addr(addr)
             if a & 1:
@@ -228,9 +261,12 @@ class Session:
             self.q(f"break {action} {a:x}")
         elif action == "clear":
             self.q("break clear")
+            if self.watches():
+                self.q("watch clear")
         elif action != "list":
             raise Error("action: add, remove, clear or list")
-        return "\n".join(f"breakpoint at ${b.upper()}" for b in self.q("break list")) or "no breakpoints"
+        return "\n".join([f"breakpoint at ${b.upper()}" for b in self.q("break list")]
+                         + [f"write:${w[0].upper()} ({w[1]} bytes)" for w in self.watches()]) or "no breakpoints"
 
     def t_wait_for_stop(self, timeout_ms=10000):
         self.state()
@@ -461,8 +497,10 @@ TOOLS = [
     ("pause", "Stop the Amiga at the next instruction.", {}),
     ("resume", "Let the stopped Amiga run on.", {}),
     ("breakpoint", "Add, remove, clear or list breakpoints (at most 64): the Amiga stops before the instruction at "
-                   "addr, whichever task runs it. They are gone when this server ends.",
-     {"action": {"type": "string", "enum": ["add", "remove", "clear", "list"]}, "addr": ADDR}, ["action"]),
+                   "addr, whichever task runs it. watch = write:ADDR: it stops after an instruction has changed the value there "
+                   "(size 1, 2 or 4 bytes, default 4, at an odd address 1; at most 16). They are gone when this server ends.",
+     {"action": {"type": "string", "enum": ["add", "remove", "clear", "list"]}, "addr": ADDR,
+      "watch": {"type": "string", "description": "write:ADDR"}, "size": {"type": "integer"}}, ["action"]),
     ("wait_for_stop", "Wait until a breakpoint, a step's end or a pause stops the Amiga: where it stands.",
      {"timeout_ms": {"type": "integer", "description": "10000"}}),
     ("step", "From a stop: one instruction (into), a call (BSR, JSR, TRAP) as one step (over), to the end of this "
