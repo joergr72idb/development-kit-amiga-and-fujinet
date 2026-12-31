@@ -14,6 +14,7 @@ Addresses: $C00000, 0xC00000, 12582912, a register (a6), each with +/- offsets: 
 """
 import base64
 import glob
+import hashlib
 import json
 import os
 import re
@@ -235,7 +236,12 @@ class Session:
         m = re.match(r"\s*(?:(read|write|access)\s*:)?\s*(.+?)\s*$", str(watch), re.I)
         if not m or (m[1] or "write").lower() != "write":
             raise Error("the Amiga stops only when a value in memory changes, not when it is read: watch write:ADDR")
-        a = self.addr(m[2]) & 0xFFFFFF
+        two = re.fullmatch(r"(.+)-(\$[0-9a-fA-F]{4,})", m[2])          # $C3EEB4-$C3EEB5: a value of two bytes
+        a = self.addr(two[1] if two else m[2]) & 0xFFFFFF
+        if two:
+            size = self.addr(two[2]) - a + 1
+            if size not in (1, 2, 4) or size > 1 and a & 1:
+                raise Error("watch: a range of 1, 2 or 4 bytes, its first address first and even")
         if amiga_chips.is_chip(a):
             self.chips_known()
             n = int(size) if size is not None else 1 if a < 0xC00000 else 4 if amiga_chips.is_long(a) else 2
@@ -454,7 +460,7 @@ class Session:
         return self.t_registers()
 
     def t_read_memory(self, addr, length=64):
-        a, n = self.addr(addr), max(1, min(int(length), 4096))
+        a, n = self.addr(addr), max(1, min(int(length), 65536))
         b = self.mem(a, n)
         out = []
         for i in range(0, n, 16):
@@ -463,6 +469,72 @@ class Session:
             asc = "".join(chr(x) if x is not None and 32 <= x < 127 else "." for x in row)
             out.append(f"{a + i:06X}  {hx:<47}  {asc}")
         return "\n".join(out)
+
+    # ---- freeze and restore: FS-UAE's state file with a checksum behind it (FS-UAE stops reading at its own end)
+    WHOLE = b"RETROWORKBENCH-AMIGA-STATE "
+
+    @staticmethod
+    def state_file(path):
+        path = os.path.abspath(os.path.expanduser(str(path))) if path else os.path.join(BUILD, "mcp", "freeze.uss")
+        if not os.path.isdir(os.path.dirname(path)):
+            raise Error(f"the folder {os.path.dirname(path)} does not exist")
+        if os.path.isdir(path):
+            raise Error(f"{path} is a folder")
+        return path
+
+    def state_q(self, cmd):
+        try:
+            return self.q(cmd, timeout=15)
+        except Error as e:
+            if "unknown command" in str(e):
+                raise Error("this FS-UAE cannot freeze yet: tools/setup-linux.sh fs-uae (macOS: "
+                            "tools/setup-macos.sh fs-uae) builds it again, about 5 minutes")
+            raise
+
+    def t_freeze(self, path=None):
+        path, tmp = self.state_file(path), os.path.join(BUILD, "mcp", "save.uss")
+        end = time.time() + 3
+        while True:
+            try:
+                self.state_q(f"save {tmp}")
+                break
+            except Error as e:                      # running: a moment later the drive is free
+                if not str(e).startswith("busy") or time.time() > end or self.kv(self.q("status"))["paused"] == "1":
+                    raise
+                time.sleep(0.05)
+        with open(tmp, "rb") as f:
+            d = f.read()
+        os.unlink(tmp)
+        if d[:4] != b"ASF " or d[-8:-4] != b"END ":
+            raise Error("FS-UAE could not save its state")
+        with open(path + ".tmp", "wb") as f:
+            f.write(d + self.WHOLE + hashlib.sha256(d).hexdigest().encode() + b"\n")
+        os.replace(path + ".tmp", path)
+        return json.dumps(dict(self.state(), saved=path, bytes=os.path.getsize(path)))
+
+    def t_restore(self, path=None):
+        path = self.state_file(path)
+        try:
+            with open(path, "rb") as f:
+                d = f.read()
+        except OSError:
+            raise Error(f"{path} is no file: freeze first")
+        d, mark, sum_ = d.rpartition(self.WHOLE)
+        if not mark or hashlib.sha256(d).hexdigest().encode() + b"\n" != sum_:
+            raise Error(f"{path} is no whole state file of this kit's Amiga")
+        tmp = os.path.join(BUILD, "mcp", "load.uss")
+        with open(tmp, "wb") as f:
+            f.write(d)
+        try:
+            self.state_q(f"load {tmp}")
+            end = time.time() + 10
+            while self.kv(self.q("status")).get("loading") != "0":
+                if time.time() > end:
+                    raise Error("FS-UAE did not take the state")
+                time.sleep(0.01)
+        finally:
+            os.unlink(tmp)
+        return json.dumps(dict(self.state(), restored=path))
 
     def t_write_memory(self, addr, data):
         a = self.addr(addr)
@@ -582,9 +654,14 @@ TOOLS = [
               "where, in which line of the picture, how often), and the copper list (JSON). Nothing is read through the bus.", {}),
     ("read_memory", "A hex dump (the custom chips and CIAs, $D80000-$DFFFFF and $BF0000-$BFFFFF, are not read: "
                     "reading them changes them).",
-     {"addr": ADDR, "length": {"type": "integer", "description": "bytes (64, at most 4096)"}}, ["addr"]),
+     {"addr": ADDR, "length": {"type": "integer", "description": "bytes (64, at most 65536)"}}, ["addr"]),
     ("write_memory", "Write bytes into RAM.",
      {"addr": ADDR, "data": {"type": "string", "description": "hex, e.g. '4e71 4e71'"}}, ["addr", "data"]),
+    ("freeze", "Save the whole Amiga in a file: memory, registers, chips, the picture's position. It stays running or stopped as it is. "
+               "Not in it: the files on DH0 and what FujiNet does.",
+     {"path": {"type": "string", "description": "full path (default: the kit's build/mcp/freeze.uss)"}}),
+    ("restore", "Bring back what freeze saved, also in an FS-UAE started later. Breakpoints stay as they are now.",
+     {"path": {"type": "string", "description": "the file freeze wrote"}}),
     ("disassemble", "Disassemble 68000 code (default: at the PC).", {"addr": ADDR, "count": {"type": "integer"}}),
     ("tasks", "exec's tasks and processes: running, ready, waiting - name, priority, stack pointer.", {}),
     ("libraries", "The open libraries and devices with versions (serial.device is missing under AROS's ROM).", {}),

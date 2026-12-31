@@ -231,6 +231,9 @@ Then the tools are:
 - **Run control:** `pause`, `resume`, `run_frames`, `reset`, `quit`.
 - **Debugging:** `registers`, `read_memory`, `write_memory`, `disassemble`, `tasks` (exec's task
   lists), `libraries` (libraries and devices with versions).
+- **Freeze and restore:** `freeze` saves the whole Amiga in a file (FS-UAE's own state, with a checksum: memory, registers, chips),
+  `restore` brings it back, running or stopped, also in an FS-UAE started later. Breakpoints stay. Not in it: the files on DH0
+  and what FujiNet does. Needs FS-UAE built by kit `v1.12` or later.
 - **The chips:** `chips` shows what is in the registers of Agnus, Denise, Paula and the CIAs, with its meaning, who wrote each one last
   (the 68000 or the copper, where, in which line of the picture, how often), and the copper list as text. Most of these registers cannot
   be read on an Amiga; the emulator knows them, and looking changes nothing. `breakpoint` with `watch` = `write:$DFF180` stops after every
@@ -245,7 +248,7 @@ Then the tools are:
 The server talks to a small control module in FS-UAE (`patches/fs-uae-kit.patch`) through the socket
 `build/mcp/amiga.sock`. The module runs between two frames, in the emulation thread; breakpoints and steps stop
 between two instructions, at full speed until then. An FS-UAE built before breakpoints came (2026-12-29) has to be built again
-for them, one from before kit `v1.10` for `watch`, and one from before `v1.11` for `chips` and `set_register`: `tools/setup-linux.sh fs-uae` (macOS: `tools/setup-macos.sh fs-uae`), about 5 minutes. Memory reads
+for them, one from before kit `v1.10` for `watch`, one from before `v1.11` for `chips` and `set_register`, and one from before `v1.12` for `freeze` and `restore`: `tools/setup-linux.sh fs-uae` (macOS: `tools/setup-macos.sh fs-uae`), about 5 minutes. Memory reads
 skip the custom chips and CIAs: reading their registers changes them (SERDATR gives the received
 byte away).
 

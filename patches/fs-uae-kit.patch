@@ -1,5 +1,5 @@
-FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key scripts (FSUAE_KEYS) and the control socket for the MCP server (FSUAE_MCP). GPL-2.0, like FS-UAE.
---- 
+FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key scripts (FSUAE_KEYS) and the control socket for the MCP server (FSUAE_MCP), with freeze and restore. GPL-2.0, like FS-UAE.
+--- a/libfsemu/src/emu/render.c
 +++ b/libfsemu/src/emu/render.c
 @@ -56,6 +56,10 @@
  #define FLAT 1
@@ -41,7 +41,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
      // g_fs_emu_screenshot is set to 1 when screenshot command is executed
      // (keyboard shortcut), but screenshot is saved here, as soon as possible.
  
---- 
+--- a/src/audio.cpp
 +++ b/src/audio.cpp
 @@ -2403,3 +2403,13 @@
  		cda_next_cd_audio_buffer_callback(cda_userdata);
@@ -57,7 +57,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +	r[2] = acd->per == PERIOD_MAX ? 0 : acd->per / CYCLE_UNIT;
 +	r[3] = acd->vol;
 +}
---- 
+--- a/src/cia.cpp
 +++ b/src/cia.cpp
 @@ -1290,10 +1290,13 @@
  	return 0;
@@ -101,7 +101,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +	r[7] = num ? ciabcra : ciaacra;
 +	r[8] = num ? ciabcrb : ciaacrb;
 +}
---- 
+--- a/src/custom.cpp
 +++ b/src/custom.cpp
 @@ -176,6 +176,7 @@
  */
@@ -201,9 +201,9 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +#undef KW
 +#undef KL
 +}
---- 
+--- /dev/null
 +++ b/src/fs-uae/kitctl.c
-@@ -0,0 +1,490 @@
+@@ -0,0 +1,516 @@
 +/* kitctl.c - the Amiga kit's control of FS-UAE (development-kit-amiga-and-fujinet,
 + * patches/fs-uae-kit.patch). Included by main.c; runs in the emulation thread, once per frame.
 + *
@@ -219,6 +219,8 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 + *     break add ADDR | break remove ADDR | break clear | break list
 + *     watch add ADDR SIZE | watch remove ADDR | watch clear | watch list    stop after the value there has changed
 + *     watch hit                    the last one: ADDR SIZE WAS NOW, and the address of the instruction
++ *     save PATH | load PATH        the machine as FS-UAE's state file, and back to it: standing or running as it was before;
++ *                                  after load wait for "loading 0" in the status
 + *     go run|step|over|out     from a stop: on, one instruction, over a call, out of the subroutine
 + * Breakpoints and steps stop between two instructions, inside a frame (libamiga.cpp, newcpu.cpp);
 + * when the client goes away they are cleared, and an Amiga standing at one runs on.
@@ -251,6 +253,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +static int kit_qn, kit_qcap, kit_qpos, kit_wait_left;
 +static int kit_paused, kit_step_left = -1;
 +static int kit_why;             /* why it stands: KIT_WHY_..., for the debugger's tools */
++static int kit_loading, kit_stand;      /* load: under way; it stood when it was asked */
 +static int kit_srv = -1, kit_cli = -1;
 +static char kit_in[8192];
 +static int kit_inn;
@@ -383,9 +386,9 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    if (argc == 0) {
 +        g_string_append(kit_out, "err empty\n");
 +    } else if (!strcmp(argv[0], "status")) {
-+        g_string_append_printf(kit_out, "ok\nframe %d\npaused %d\nqueue %d\nshot %d\nwhy %d\ngoing %d\n",
++        g_string_append_printf(kit_out, "ok\nframe %d\npaused %d\nqueue %d\nshot %d\nwhy %d\ngoing %d\nloading %d\n",
 +                               g_fs_uae_frame, kit_paused, kit_qn - kit_qpos, g_kit_shot_req,
-+                               kit_why, amiga_kit_going());
++                               kit_why, amiga_kit_going(), kit_loading);
 +    } else if (!strcmp(argv[0], "regs")) {
 +        uint32_t r[20];
 +        static const char *names[20] = { "d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7",
@@ -553,6 +556,20 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +        kit_step_left = n > 0 ? n : 1;
 +        kit_go_on();
 +        g_string_append(kit_out, "ok\n");
++    } else if (!strcmp(argv[0], "save") && rest) {
++        int r = amiga_kit_save(rest);
++        g_string_append(kit_out, r > 0 ? "ok\n" : r < 0 ? "err busy: the Amiga is just using a drive\n" : "err the file was not written\n");
++    } else if (!strcmp(argv[0], "load") && rest) {
++        if (!g_file_test(rest, G_FILE_TEST_IS_REGULAR)) {
++            g_string_append(kit_out, "err no such file\n");
++        } else {
++            kit_stand = kit_paused;
++            kit_loading = 1;
++            kit_step_left = -1;
++            kit_go_on();
++            amiga_kit_load(rest);
++            g_string_append(kit_out, "ok\n");
++        }
 +    } else if (!strcmp(argv[0], "reset")) {
 +        amiga_reset(argc >= 2 && !strcmp(argv[1], "hard"));
 +        g_string_append(kit_out, "ok\n");
@@ -633,9 +650,18 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    }
 +}
 +
++/* from the CPU loop: the state is loaded, its first instruction comes next */
++static void kit_restored(void)
++{
++    kit_loading = 0;
++    if (kit_stand)
++        kit_stopped(KIT_WHY_PAUSE);
++}
++
 +static void kit_init(void)
 +{
 +    amiga_kit_on_stop(kit_stopped);
++    amiga_kit_on_restored(kit_restored);
 +    const char *keys = getenv("FSUAE_KEYS");
 +    const char *mcp = getenv("FSUAE_MCP");
 +
@@ -694,7 +720,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    }
 +    kit_play();
 +}
---- 
+--- a/src/fs-uae/main.c
 +++ b/src/fs-uae/main.c
 @@ -326,6 +326,8 @@
      fs_emu_msleep(5);
@@ -713,7 +739,7 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
  
      /*
      int64_t t = fs_emu_monotonic_time();
---- 
+--- a/src/newcpu.cpp
 +++ b/src/newcpu.cpp
 @@ -3938,6 +3938,11 @@
  
@@ -727,9 +753,20 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
  #ifdef DEBUGGER
  		if (debugging) {
  			debug();
---- 
+@@ -5447,6 +5452,10 @@
+ 		startup = 0;
+ 		event_wait = true;
+ 		unset_special(SPCFLAG_MODE_CHANGE);
++		{	/* the kit's restore (libamiga.cpp) */
++			extern void amiga_kit_restored(void);
++			amiga_kit_restored();
++		}
+ 
+ 		if (regs.halted) {
+ 			cpu_halt (regs.halted);
+--- a/src/od-fs/include/uae/uae.h
 +++ b/src/od-fs/include/uae/uae.h
-@@ -228,6 +228,33 @@
+@@ -228,6 +228,36 @@
  
  int amiga_send_input_event(int input_event, int state);
  
@@ -758,14 +795,17 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +void amiga_kit_cia(int num, uint32_t *r);          /* PRA PRB DDRA DDRB, latches A B, interrupt mask, CRA CRB */
 +int amiga_kit_chip_list(amiga_kit_chip_t *w, int max);      /* the registers that were written */
 +void amiga_kit_go(int mode);
++int amiga_kit_save(const char *path);              /* the machine as FS-UAE's state file; 1: done, 0: no file, -1: the drives are busy */
++void amiga_kit_load(const char *path);             /* back to it, as soon as the CPU's loop is left */
++void amiga_kit_on_restored(void (*restored)(void));        /* called then, before its first instruction */
 +int amiga_kit_going(void);                         /* the mode that is still waiting for its stop */
 +
  void amiga_write_config(const char *path);
  
  void amiga_add_key_dir(const char *path);
---- 
+--- a/src/od-fs/libamiga.cpp
 +++ b/src/od-fs/libamiga.cpp
-@@ -691,3 +691,336 @@
+@@ -691,3 +691,381 @@
      return TRUE;
  }
  
@@ -1101,4 +1141,49 @@ FS-UAE 3.1.66 for development-kit-amiga-and-fujinet: make shot (FSUAE_SHOT), key
 +    }
 +    kit_arm();
 +    return true;
++}
++
++/* ---- freeze and restore: FS-UAE's own save state, between two instructions ---- */
++#include "savestate.h"
++extern int save_filesys_cando(void);
++static bool kit_loading;
++static void (*kit_restored_fn)(void);
++
++int amiga_kit_save(const char *path)
++{
++    if (save_filesys_cando() == 0)
++        return -1;
++    savestate_initsave(path, 1, 1, true);       /* packed, no questions */
++    return save_state(path, "") == 1;
++}
++
++void amiga_kit_load(const char *path)
++{
++    savestate_initsave(path, 1, 1, false);
++    savestate_state = STATE_DORESTORE;
++    kit_loading = true;
++    quit_program = UAE_RESET;                   /* m68k_go restores where it would reset */
++    set_special(SPCFLAG_BRK | SPCFLAG_MODE_CHANGE);
++}
++
++void amiga_kit_on_restored(void (*restored)(void))
++{
++    kit_restored_fn = restored;
++}
++
++/* m68k_go (newcpu.cpp), before the CPU runs */
++extern void amiga_kit_restored(void);
++void amiga_kit_restored(void)
++{
++    if (!kit_loading || savestate_state)
++        return;
++    kit_loading = false;
++    memset(kit_chips, 0, sizeof(kit_chips));    /* who wrote them is not in the file */
++    kit_chip_hit = false;
++    kit_watch_look();
++    kit_last = m68k_getpc() & 0xffffff;
++    kit_mode = KIT_GO;
++    if (kit_restored_fn)
++        kit_restored_fn();
++    kit_arm();
 +}

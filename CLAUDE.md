@@ -69,3 +69,6 @@
   `rp_shape`, `rp_tone`. Test: the workbench's `platform/test/show.c` (and `layer.c`) as core/main.c. Own screen, CPU-drawn text;
   amitext.py reads light text when most of the picture is dark.
 - `make new` network (2026-12-29): `core/rp_net.h/.c/.mk`; `rp_net.mk` sets NETWORK when a core file includes rp_net.h and rewrites `build/network` when that changes. Test: the workbench's `platform/test/net.c` as core/main.c with `net_server.py`.
+- `freeze`/`restore` (2026-12-31): `amiga_kit_save/load` (libamiga.cpp) use FS-UAE's save state, kitctl commands `save`/`load`; the load is finished in m68k_go
+  (newcpu.cpp) before the CPU runs, status `loading`. 75 steps after a restore are the same as without one (only the stack pointer that is not in use, `usp` or `isp`, shows a leftover).
+  Watches take `write:$A-$B` (1, 2, 4 bytes). `patches/fs-uae-kit.patch` begins with a line of text that the setup strips. Test: `RWB_INSPECT=investigate_amiga`, `freeze_amiga`.
