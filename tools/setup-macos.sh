@@ -75,7 +75,7 @@ sha() {  # sha <file> <sha256> strict|warn
 }
 
 prereqs() {
-    brew install pkgconf sevenzip sdl2 glib openal-soft libpng libsamplerate gettext pillow
+    brew install pkgconf sevenzip sdl2 glib openal-soft libpng libsamplerate gettext pillow cmake mbedtls@3 openssl@3
     # amiga-gcc (its README's macOS list) + coreutils (GNU sha256sum)
     brew install bash make wget lhasa gmp mpfr libmpc flex gnu-sed texinfo autoconf bison coreutils gcc@12
 }

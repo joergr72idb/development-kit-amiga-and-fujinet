@@ -90,7 +90,7 @@ libncurses-dev autoconf rsync libreadline-dev zlib1g-dev"
 prereqs() {  # prereqs [more packages]: all missing ones in one apt line
     apt_need build-essential curl pkg-config 7zip python3-pil \
         libsdl2-dev libglib2.0-dev libopenal-dev libpng-dev libsamplerate0-dev libxi-dev \
-        zlib1g-dev libgl-dev gettext "$@"
+        zlib1g-dev libgl-dev gettext cmake python3-venv libmbedtls-dev libssl-dev libexpat1-dev "$@"
 }
 
 setup_vbcc() {
